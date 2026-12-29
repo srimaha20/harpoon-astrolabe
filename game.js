@@ -1074,6 +1074,139 @@
       ctx.restore();
     }
 
+    drawTether(tether, player, cameraX, elapsed, platforms) {
+      const { ctx, viewport } = this;
+
+      // Subtle anchor highlight ring on nearest attachable anchor when untethered
+      if (!tether.connected) {
+        const nearest = tether.findNearestAnchor(player, platforms, viewport.height, elapsed);
+        if (nearest) {
+          const ax = nearest.x - cameraX + viewport.centerX;
+          const ay = nearest.y;
+          const pulse = 0.8 + 0.2 * Math.sin(elapsed * 4);
+          ctx.save();
+          ctx.strokeStyle = "rgba(123, 224, 239, 0.55)";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(ax, ay, 14 * pulse, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Draw snap sparks
+      for (let i = 0; i < tether.sparks.length; i += 1) {
+        const sp = tether.sparks[i];
+        const sx = sp.x - cameraX + viewport.centerX;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, sp.life / sp.maxLife);
+        ctx.fillStyle = sp.color;
+        ctx.beginPath();
+        ctx.arc(sx, sp.y, sp.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      if (!tether.connected || !tether.anchor) return;
+
+      const ax = tether.anchor.x - cameraX + viewport.centerX;
+      const ay = tether.anchor.y;
+      const px = player.x + player.width * 0.5 - cameraX + viewport.centerX;
+      const py = player.y + player.height * 0.48;
+
+      let strokeColor = "rgba(123, 224, 239, 0.78)"; // SLACK
+      let lineWidth = 2;
+      let glowColor = "rgba(123, 224, 239, 0.22)";
+
+      if (tether.state === "TAUT") {
+        strokeColor = "#f2c679";
+        lineWidth = 2.6;
+        glowColor = "rgba(242, 198, 121, 0.35)";
+      } else if (tether.state === "STRAIN") {
+        const flash = Math.sin(elapsed * 28) > 0;
+        strokeColor = flash ? "#ff6b57" : "#ffaa4c";
+        lineWidth = 3.2;
+        glowColor = "rgba(255, 107, 87, 0.48)";
+      }
+
+      const midX = (ax + px) * 0.5;
+      const sag = tether.state === "SLACK" ? Math.max(0, (tether.restLength - tether.currentLength) * 0.38) : 0;
+      const jitter = tether.state === "STRAIN" ? (Math.sin(elapsed * 60) * 3.5) : 0;
+      const midY = (ay + py) * 0.5 + sag + jitter;
+
+      ctx.save();
+      // Soft outer glow stroke
+      ctx.strokeStyle = glowColor;
+      ctx.lineWidth = lineWidth + 4;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.quadraticCurveTo(midX, midY, px, py);
+      ctx.stroke();
+
+      // Core braided cable line
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = lineWidth;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.quadraticCurveTo(midX, midY, px, py);
+      ctx.stroke();
+
+      // Anchor clasp glow
+      ctx.fillStyle = strokeColor;
+      ctx.beginPath();
+      ctx.arc(ax, ay, 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Player harness clasp
+      ctx.beginPath();
+      ctx.arc(px, py, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    drawTetherMeter(tether, astrolabe) {
+      const { ctx, viewport } = this;
+      const center = astrolabe.getScreenCenter(viewport);
+      const x = center.x;
+      const y = center.y + astrolabe.outerRadius + 30;
+      const barW = 148;
+      const barH = 7;
+
+      const fillRatio = Math.max(0, Math.min(1, tether.tension / tether.snapTension));
+      let color = "#7be0ef";
+      if (tether.state === "TAUT") color = "#f2c679";
+      else if (tether.state === "STRAIN" || tether.state === "SNAPPED") color = "#ff6b57";
+
+      ctx.save();
+      ctx.fillStyle = "rgba(8, 12, 24, 0.72)";
+      ctx.strokeStyle = "rgba(242, 198, 121, 0.25)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(x - barW * 0.5, y, barW, barH, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      if (fillRatio > 0) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.roundRect(x - barW * 0.5, y, Math.max(4, barW * fillRatio), barH, 4);
+        ctx.fill();
+      }
+
+      ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillStyle = color;
+      const lenMeters = (tether.restLength / 28).toFixed(1);
+      const label = tether.connected
+        ? `CABLE ${tether.state} · ${lenMeters}m`
+        : tether.state === "SNAPPED"
+          ? "CABLE SNAPPED!"
+          : "CABLE IDLE (F)";
+      ctx.fillText(label, x, y + 11);
+      ctx.restore();
+    }
+
     drawAstrolabeWinch(astrolabe, elapsed) {
       const { ctx, viewport } = this;
       const center = astrolabe.getScreenCenter(viewport);
@@ -1538,6 +1671,198 @@
   }
 
   /**
+   * Winch-tether cable system with attach/release controls, length adjustment,
+   * spring-constraint tension physics, snapping behavior, and spark particles.
+   */
+  class TetherSystem {
+    constructor() {
+      this.connected = false;
+      this.anchorPlatform = null;
+      this.anchor = null; // { x, y } in world space
+
+      this.restLength = 220;
+      this.minLength = 70;
+      this.maxLength = 420;
+      this.reelSpeed = 190; // px/sec
+
+      this.currentLength = 0;
+      this.tension = 0; // 0 = slack, 1.0 = taut threshold, >= snapTension = snap
+      this.strainThreshold = 0.72;
+      this.snapTension = 1.28;
+      this.snapCooldown = 0;
+      this.snapTimer = 0;
+      this.state = "IDLE"; // IDLE | SLACK | TAUT | STRAIN | SNAPPED
+
+      this.sparks = [];
+    }
+
+    _getAnchorPoint(platform, viewportHeight, elapsed) {
+      const topY = platform.ny * viewportHeight + Math.sin(elapsed * platform.bobSpeed + platform.phase) * platform.bobAmp;
+      if (platform.kind === "dock") {
+        return { x: platform.x + platform.width * 0.17, y: topY - 138 };
+      }
+      if (platform.kind === "beacon") {
+        return { x: platform.x, y: topY - 86 };
+      }
+      return { x: platform.x + platform.width * 0.21, y: topY - 38 };
+    }
+
+    findNearestAnchor(player, platforms, viewportHeight, elapsed, maxRange = 460) {
+      const px = player.x + player.width * 0.5;
+      const py = player.y + player.height * 0.5;
+      let best = null;
+      let bestDist = maxRange;
+
+      for (let i = 0; i < platforms.length; i += 1) {
+        const p = platforms[i];
+        const pt = this._getAnchorPoint(p, viewportHeight, elapsed);
+        const d = Math.hypot(pt.x - px, pt.y - py);
+        if (d < bestDist) {
+          bestDist = d;
+          best = { platform: p, x: pt.x, y: pt.y, dist: d };
+        }
+      }
+      return best;
+    }
+
+    toggle(player, platforms, viewportHeight, elapsed) {
+      if (this.connected) {
+        this.release();
+        return;
+      }
+      if (this.snapCooldown > 0) return;
+
+      const nearest = this.findNearestAnchor(player, platforms, viewportHeight, elapsed);
+      if (!nearest) return;
+
+      this.connected = true;
+      this.anchorPlatform = nearest.platform;
+      this.anchor = { x: nearest.x, y: nearest.y };
+      this.restLength = Math.max(this.minLength, Math.min(this.maxLength, nearest.dist));
+      this.tension = 0;
+      this.state = "SLACK";
+    }
+
+    adjustLength(deltaPx) {
+      this.restLength = Math.max(this.minLength, Math.min(this.maxLength, this.restLength + deltaPx));
+    }
+
+    release() {
+      this.connected = false;
+      this.anchorPlatform = null;
+      this.anchor = null;
+      this.tension = 0;
+      this.snapTimer = 0;
+      if (this.state !== "SNAPPED") {
+        this.state = "IDLE";
+      }
+    }
+
+    _spawnSnapSparks(x, y) {
+      for (let i = 0; i < 16; i += 1) {
+        const a = Math.random() * Math.PI * 2;
+        const speed = 70 + Math.random() * 190;
+        this.sparks.push({
+          x,
+          y,
+          vx: Math.cos(a) * speed,
+          vy: Math.sin(a) * speed - 60,
+          radius: 1.5 + Math.random() * 2.5,
+          life: 0.45 + Math.random() * 0.35,
+          maxLife: 0.8,
+          color: i % 2 === 0 ? "#ff6b57" : "#f2c679",
+        });
+      }
+    }
+
+    update(dt, player, reelDir, platforms, viewportHeight, elapsed) {
+      // Update spark particles
+      for (let i = this.sparks.length - 1; i >= 0; i -= 1) {
+        const s = this.sparks[i];
+        s.life -= dt;
+        if (s.life <= 0) {
+          this.sparks.splice(i, 1);
+          continue;
+        }
+        s.vy += 420 * dt;
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+      }
+
+      if (this.snapCooldown > 0) {
+        this.snapCooldown = Math.max(0, this.snapCooldown - dt);
+        if (this.snapCooldown === 0 && !this.connected) {
+          this.state = "IDLE";
+        }
+      }
+
+      if (!this.connected || !this.anchorPlatform) {
+        this.tension = Math.max(0, this.tension - dt * 3);
+        return;
+      }
+
+      // Reel cable in/out
+      if (reelDir !== 0) {
+        this.adjustLength(reelDir * this.reelSpeed * dt);
+      }
+
+      // Keep anchor synced with bobbing platform
+      this.anchor = this._getAnchorPoint(this.anchorPlatform, viewportHeight, elapsed);
+
+      const px = player.x + player.width * 0.5;
+      const py = player.y + player.height * 0.48;
+      const dx = px - this.anchor.x;
+      const dy = py - this.anchor.y;
+      const dist = Math.hypot(dx, dy);
+      this.currentLength = dist;
+
+      if (dist <= this.restLength) {
+        this.tension = Math.max(0, this.tension - dt * 4);
+        this.snapTimer = 0;
+        this.state = "SLACK";
+        return;
+      }
+
+      // Stretch beyond restLength -> apply spring constraint pull
+      const stretch = dist - this.restLength;
+      const nx = dx / Math.max(1, dist);
+      const ny = dy / Math.max(1, dist);
+
+      const stiffness = 18;
+      const pull = stretch * stiffness;
+      player.vx -= nx * pull * dt;
+      player.vy -= ny * pull * dt;
+
+      // Remove outward radial velocity when cable is taut
+      const radialVel = player.vx * nx + player.vy * ny;
+      if (radialVel > 0) {
+        player.vx -= nx * radialVel * 0.45;
+        player.vy -= ny * radialVel * 0.45;
+      }
+
+      // Normalized tension metric
+      this.tension = Math.min(1.5, stretch / 75);
+
+      if (this.tension >= this.strainThreshold) {
+        this.state = "STRAIN";
+        this.snapTimer += dt;
+        if (this.tension >= this.snapTension || this.snapTimer > 1.15) {
+          this._spawnSnapSparks((this.anchor.x + px) * 0.5, (this.anchor.y + py) * 0.5);
+          this.connected = false;
+          this.anchorPlatform = null;
+          this.anchor = null;
+          this.snapCooldown = 1.6;
+          this.snapTimer = 0;
+          this.state = "SNAPPED";
+        }
+      } else {
+        this.snapTimer = 0;
+        this.state = "TAUT";
+      }
+    }
+  }
+
+  /**
    * Core game engine orchestrating the requestAnimationFrame loop,
    * clamped delta time, parallax camera steering, and layered rendering.
    */
@@ -1550,6 +1875,7 @@
       this.player = new Player();
       this.player.respawn(this.world.platforms, this.viewport.height, 0);
       this.astrolabe = new AstrolabeWinch();
+      this.tether = new TetherSystem();
 
       this.running = false;
       this.rafId = null;
@@ -1580,6 +1906,7 @@
       this._boundPointerMove = (e) => this._handlePointerMove(e);
       this._boundPointerDown = (e) => this._handlePointerDown(e);
       this._boundPointerUp = () => this._handlePointerUp();
+      this._boundWheel = (e) => this._handleWheel(e);
       this._boundPointerLeave = () => {
         this.state.pointerOffsetTarget = 0;
         this.astrolabe.handlePointerUp();
@@ -1598,6 +1925,7 @@
       document.addEventListener("visibilitychange", this._boundVisibilityChange);
       canvas.addEventListener("pointermove", this._boundPointerMove);
       canvas.addEventListener("pointerdown", this._boundPointerDown);
+      canvas.addEventListener("wheel", this._boundWheel, { passive: false });
       window.addEventListener("pointerup", this._boundPointerUp);
       canvas.addEventListener("pointerleave", this._boundPointerLeave);
     }
@@ -1623,7 +1951,18 @@
         this.astrolabe.selectRing(Number(key) - 1);
       } else if (key === "r") {
         this.astrolabe.scramble();
+      } else if (key === "f") {
+        event.preventDefault();
+        if (!this.state.paused) {
+          this.tether.toggle(this.player, this.world.platforms, this.viewport.height, this.state.elapsed);
+        }
       }
+    }
+
+    _handleWheel(event) {
+      if (!this.tether.connected) return;
+      event.preventDefault();
+      this.tether.adjustLength(event.deltaY * 0.25);
     }
 
     _handleKeyUp(event) {
@@ -1721,6 +2060,11 @@
       if (this.keys.has("e")) rotateDir += 1;
       this.astrolabe.update(dt, rotateDir);
 
+      let reelDir = 0;
+      if (this.keys.has("z")) reelDir -= 1; // Shorten cable
+      if (this.keys.has("x")) reelDir += 1; // Lengthen cable
+      this.tether.update(dt, this.player, reelDir, this.world.platforms, this.viewport.height, this.state.elapsed);
+
       // Smoothly follow the player horizontally with the camera
       const targetCameraX = this.player.x + this.player.width * 0.5;
       const camLerp = 1 - Math.exp(-dt * 5.5);
@@ -1761,6 +2105,7 @@
         0.92
       );
       renderer.drawPlatforms(world.platforms, state.elapsed, effectiveCameraX);
+      renderer.drawTether(this.tether, this.player, effectiveCameraX, state.elapsed, world.platforms);
       renderer.drawPlayer(this.player, effectiveCameraX, state.elapsed);
       renderer.drawMotes(world.motes, state.elapsed, effectiveCameraX);
       renderer.drawCloudLayer(
@@ -1773,6 +2118,7 @@
         0.65
       );
       renderer.drawAstrolabeWinch(this.astrolabe, state.elapsed);
+      renderer.drawTetherMeter(this.tether, this.astrolabe);
 
       if (state.paused) {
         renderer.drawPausedBanner();
@@ -1793,6 +2139,7 @@
       document.removeEventListener("visibilitychange", this._boundVisibilityChange);
       canvas.removeEventListener("pointermove", this._boundPointerMove);
       canvas.removeEventListener("pointerdown", this._boundPointerDown);
+      canvas.removeEventListener("wheel", this._boundWheel);
       window.removeEventListener("pointerup", this._boundPointerUp);
       canvas.removeEventListener("pointerleave", this._boundPointerLeave);
       this.viewport.destroy();
