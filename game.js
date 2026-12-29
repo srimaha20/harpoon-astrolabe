@@ -3318,6 +3318,7 @@
         }
       } else if (key === "1" || key === "2" || key === "3") {
         this.astrolabe.selectRing(Number(key) - 1);
+        this.audio.playClick(560);
       } else if (key === "r") {
         this.astrolabe.scramble();
         this._syncStageEnvironment();
@@ -3341,6 +3342,7 @@
       } else if (key === "tab" || key === "n") {
         event.preventDefault();
         this.astrolabe.switchNode();
+        this.audio.playClick(680);
       }
     }
 
@@ -3363,6 +3365,12 @@
     }
 
     _handlePointerDown(event) {
+      this.audio.unlock();
+      if (this.state.mode === "MENU") {
+        this.audio.playClick(640);
+        this._startLevel(0);
+        return;
+      }
       if (this.tether.state === "SNAPPED") return;
       const rect = this.viewport.canvas.getBoundingClientRect();
       this.astrolabe.handlePointerDown(event.clientX - rect.left, event.clientY - rect.top, this.viewport);
