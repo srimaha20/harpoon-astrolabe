@@ -3022,6 +3022,159 @@
   }
 
   /**
+   * Zero-dependency procedural Web Audio synthesizer for ambient sky music,
+   * wind noise, brass UI clicks, ring ticks, cable snap twang, and lock chimes.
+   */
+  class AudioSystem {
+    constructor() {
+      this.ctx = null;
+      this.muted = false;
+      this.windGain = null;
+      this.windFilter = null;
+      this.ambientGain = null;
+      this.tickCooldown = 0;
+    }
+
+    unlock() {
+      if (this.ctx) {
+        if (this.ctx.state === "suspended") this.ctx.resume();
+        return;
+      }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      this.ctx = new AC();
+      this._initAmbient();
+      this._initWind();
+    }
+
+    _initAmbient() {
+      const ctx = this.ctx;
+      const gain = ctx.createGain();
+      gain.gain.value = this.muted ? 0 : 0.045;
+      gain.connect(ctx.destination);
+      this.ambientGain = gain;
+
+      // Warm celestial fifth chord drone (C3 + G3 + D4)
+      const freqs = [130.81, 196.0, 293.66];
+      for (let i = 0; i < freqs.length; i += 1) {
+        const osc = ctx.createOscillator();
+        osc.type = i === 0 ? "sine" : "triangle";
+        osc.frequency.value = freqs[i];
+        const filter = ctx.createBiquadFilter();
+        filter.type = "lowpass";
+        filter.frequency.value = 340 + i * 120;
+        osc.connect(filter);
+        filter.connect(gain);
+        osc.start();
+      }
+    }
+
+    _initWind() {
+      const ctx = this.ctx;
+      const bufferSize = ctx.sampleRate * 2;
+      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i += 1) {
+        data[i] = Math.random() * 2 - 1;
+      }
+
+      const noise = ctx.createBufferSource();
+      noise.buffer = buffer;
+      noise.loop = true;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.frequency.value = 320;
+      filter.Q.value = 1.4;
+
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      noise.start();
+
+      this.windFilter = filter;
+      this.windGain = gain;
+    }
+
+    toggleMute() {
+      this.muted = !this.muted;
+      if (this.ambientGain && this.ctx) {
+        this.ambientGain.gain.setTargetAtTime(this.muted ? 0 : 0.045, this.ctx.currentTime, 0.08);
+      }
+      if (this.windGain && this.ctx && this.muted) {
+        this.windGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
+      }
+    }
+
+    updateWind(dt, intensity) {
+      if (this.tickCooldown > 0) this.tickCooldown = Math.max(0, this.tickCooldown - dt);
+      if (!this.ctx || !this.windGain || this.muted) return;
+      const now = this.ctx.currentTime;
+      this.windGain.gain.setTargetAtTime(intensity * 0.08, now, 0.12);
+      this.windFilter.frequency.setTargetAtTime(240 + intensity * 620, now, 0.12);
+    }
+
+    playClick(freq = 520) {
+      if (!this.ctx || this.muted) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.65, now + 0.06);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.08);
+    }
+
+    playRingTick() {
+      if (!this.ctx || this.muted || this.tickCooldown > 0) return;
+      this.tickCooldown = 0.09;
+      this.playClick(380);
+    }
+
+    playCableSnap() {
+      if (!this.ctx || this.muted) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(420, now);
+      osc.frequency.exponentialRampToValueAtTime(85, now + 0.24);
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.27);
+    }
+
+    playVictory() {
+      if (!this.ctx || this.muted) return;
+      const notes = [392.0, 493.88, 587.33, 783.99];
+      notes.forEach((f, idx) => {
+        const now = this.ctx.currentTime + idx * 0.1;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.value = f;
+        gain.gain.setValueAtTime(0.1, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.58);
+      });
+    }
+  }
+
+  /**
    * Core game engine orchestrating the requestAnimationFrame loop,
    * clamped delta time, parallax camera steering, and layered rendering.
    */
@@ -3037,6 +3190,8 @@
       this.tether = new TetherSystem();
       this.tutorial = new TutorialSystem();
       this.wind = new WindSystem(this.viewport.width, this.viewport.height);
+      this.audio = new AudioSystem();
+      this.wasSnapped = false;
 
       this.running = false;
       this.rafId = null;
@@ -3112,10 +3267,16 @@
     }
 
     _handleKeyDown(event) {
+      this.audio.unlock();
       const key = event.key.toLowerCase();
       this.keys.add(key);
 
       if (event.repeat) return;
+
+      if (key === "v") {
+        this.audio.toggleMute();
+        return;
+      }
 
       // Mode-specific global navigation
       if (this.state.mode === "MENU") {
@@ -3295,19 +3456,30 @@
       const fineControl = this.keys.has("shift");
       if (rotateDir !== 0) {
         this.tutorial.markRingRotated();
+        this.audio.playRingTick();
       }
       const extraReady = this.wind.getLockedTokenCount() === this.wind.tokens.length &&
         this.tether.connected &&
         this.tether.state !== "SNAPPED";
+      const prevMode = this.state.mode;
       this.astrolabe.update(dt, rotateDir, fineControl, extraReady);
-      if (this.astrolabe.puzzleState === "WIN") this.state.mode = "VICTORY";
-      else if (this.astrolabe.puzzleState === "LOSE") this.state.mode = "GAME_OVER";
+      if (this.astrolabe.puzzleState === "WIN") {
+        this.state.mode = "VICTORY";
+        if (prevMode !== "VICTORY") this.audio.playVictory();
+      } else if (this.astrolabe.puzzleState === "LOSE") {
+        this.state.mode = "GAME_OVER";
+      }
 
       let reelDir = 0;
       if (this.keys.has("z")) reelDir -= 1; // Shorten cable
       if (this.keys.has("x")) reelDir += 1; // Lengthen cable
       this.tether.update(dt, this.player, reelDir, this.world.platforms, this.viewport.height, this.state.elapsed);
+      if (this.tether.state === "SNAPPED" && !this.wasSnapped) {
+        this.audio.playCableSnap();
+      }
+      this.wasSnapped = this.tether.state === "SNAPPED";
       this.wind.update(dt, this.world.platforms, this.viewport.width, this.viewport.height, this.player);
+      this.audio.updateWind(dt, this.wind.intensity);
       this.tutorial.update(this.player, this.tether, this.astrolabe);
 
       // Smoothly follow the player horizontally with the camera
