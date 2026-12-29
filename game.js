@@ -1207,6 +1207,53 @@
       ctx.restore();
     }
 
+    drawTargetStars(astrolabe, elapsed) {
+      const { ctx, viewport } = this;
+      const { width, height } = viewport;
+
+      ctx.save();
+      for (let i = 0; i < astrolabe.targetStars.length; i += 1) {
+        const star = astrolabe.targetStars[i];
+        const ring = astrolabe.rings[i];
+        const isAligned = astrolabe.isRingAligned(ring);
+        const isSelected = astrolabe.selectedIndex === i;
+
+        const sx = star.nx * width;
+        const sy = star.ny * height;
+        const pulse = 0.85 + 0.15 * Math.sin(elapsed * 2.8 + i * 1.4);
+
+        // Soft star halo
+        const halo = ctx.createRadialGradient(sx, sy, 2, sx, sy, (isAligned ? 28 : 18) * pulse);
+        halo.addColorStop(0, isAligned ? "rgba(123, 224, 239, 0.92)" : "rgba(242, 198, 121, 0.72)");
+        halo.addColorStop(1, "rgba(123, 224, 239, 0)");
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(sx, sy, (isAligned ? 28 : 18) * pulse, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Bearing reticle ring around active/aligned target star
+        if (isSelected || isAligned) {
+          ctx.strokeStyle = isAligned ? "rgba(123, 224, 239, 0.8)" : "rgba(242, 198, 121, 0.55)";
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 12 * pulse, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // Core star glint
+        this._drawStarMarker(sx, sy, isAligned ? 7 : 5, isAligned ? "#b8f5ff" : "#f2c679", isAligned);
+
+        // Tiny sky bearing label
+        const brgDeg = Math.round(((star.bearing * 180) / Math.PI + 360) % 360);
+        ctx.font = '600 9px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillStyle = isAligned ? "#7be0ef" : "rgba(242, 198, 121, 0.75)";
+        ctx.fillText(`${star.name} ${brgDeg}°`, sx, sy + 14);
+      }
+      ctx.restore();
+    }
+
     drawAstrolabeWinch(astrolabe, elapsed) {
       const { ctx, viewport } = this;
       const center = astrolabe.getScreenCenter(viewport);
@@ -1249,6 +1296,41 @@
       ctx.moveTo(-outerR * 1.12, 0);
       ctx.lineTo(outerR * 1.12, 0);
       ctx.stroke();
+
+      // Faint dashed bearing sightline for the selected ring's target star
+      const selTarget = astrolabe.targetStars[astrolabe.selectedIndex];
+      if (selTarget) {
+        const ta = selTarget.bearing - Math.PI * 0.5;
+        ctx.save();
+        ctx.setLineDash([4, 6]);
+        ctx.strokeStyle = astrolabe.isRingAligned(astrolabe.rings[astrolabe.selectedIndex])
+          ? "rgba(123, 224, 239, 0.55)"
+          : "rgba(242, 198, 121, 0.35)";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(ta) * (outerR + 8), Math.sin(ta) * (outerR + 8));
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Draw each target star's bearing indicator notch on its ring
+      for (let i = 0; i < astrolabe.rings.length; i += 1) {
+        const ring = astrolabe.rings[i];
+        const star = astrolabe.targetStars[i];
+        const isAligned = astrolabe.isRingAligned(ring);
+        const ta = star.bearing - Math.PI * 0.5;
+        const bx = Math.cos(ta) * ring.radius;
+        const by = Math.sin(ta) * ring.radius;
+
+        ctx.save();
+        ctx.translate(bx, by);
+        ctx.rotate(ta + Math.PI * 0.25);
+        ctx.strokeStyle = isAligned ? "#7be0ef" : "rgba(242, 198, 121, 0.72)";
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(-4, -4, 8, 8);
+        ctx.restore();
+      }
 
       // Draw each rotating altitude ring
       for (let i = 0; i < astrolabe.rings.length; i += 1) {
@@ -1329,7 +1411,7 @@
       ctx.textBaseline = "top";
       ctx.fillStyle = astrolabe.allAligned ? "#7be0ef" : "rgba(242, 198, 121, 0.9)";
       ctx.fillText(
-        astrolabe.allAligned ? "TETHER LOCKED" : `${selRing.name} ${errText} · ${alignedCount}/3`,
+        astrolabe.allAligned ? "TETHER LOCKED" : `${selTarget.name} ${errText} · ${alignedCount}/3`,
         0,
         outerR + 12
       );
@@ -1558,6 +1640,12 @@
         { name: "INNER", radius: 34, angle: 2.35, vel: 0, ticks: 16, majorStep: 4, speed: 1.75, maxSpeed: 3.0 },
       ];
 
+      this.targetStars = [
+        { name: "VEGA-III", nx: 0.22, ny: 0.22, bearing: 0.65 },
+        { name: "POLARIS-A", nx: 0.44, ny: 0.14, bearing: -0.9 },
+        { name: "ALTAIR-D", nx: 0.62, ny: 0.26, bearing: 1.85 },
+      ];
+
       this.selectedIndex = 0;
       this.hoveredIndex = -1;
       this.draggingIndex = -1;
@@ -1580,12 +1668,18 @@
       return a;
     }
 
+    getRingErrorRadians(ring, index = this.rings.indexOf(ring)) {
+      const target = this.targetStars[index];
+      const targetBearing = target ? target.bearing : 0;
+      return this._normalizeAngle(ring.angle - targetBearing);
+    }
+
     getRingErrorDegrees(ring) {
-      return (this._normalizeAngle(ring.angle) * 180) / Math.PI;
+      return (this.getRingErrorRadians(ring) * 180) / Math.PI;
     }
 
     isRingAligned(ring) {
-      return Math.abs(this._normalizeAngle(ring.angle)) <= this.alignTolerance;
+      return Math.abs(this.getRingErrorRadians(ring)) <= this.alignTolerance;
     }
 
     getAlignedCount() {
@@ -1603,9 +1697,12 @@
     }
 
     scramble() {
-      const offsets = [0.95 + Math.random() * 1.4, -(0.85 + Math.random() * 1.5), 1.1 + Math.random() * 1.3];
       for (let i = 0; i < this.rings.length; i += 1) {
-        this.rings[i].angle = offsets[i] * (Math.random() < 0.5 ? 1 : -1);
+        const star = this.targetStars[i];
+        star.bearing = this._normalizeAngle((Math.random() - 0.5) * Math.PI * 1.8);
+        const offset = (0.7 + Math.random() * 1.4) * (Math.random() < 0.5 ? 1 : -1);
+        this.rings[i].angle = star.bearing + offset;
+        this.rings[i].vel = 0;
       }
       this.allAligned = false;
     }
@@ -1654,7 +1751,8 @@
       if (this.draggingIndex === -1) return;
       const ring = this.rings[this.draggingIndex];
       if (this.isRingAligned(ring)) {
-        ring.angle = 0; // Gentle snap into alignment notch
+        const star = this.targetStars[this.draggingIndex];
+        ring.angle = star ? star.bearing : 0; // Gentle snap into target star bearing
       }
       this.draggingIndex = -1;
     }
@@ -1688,8 +1786,8 @@
 
         ring.angle += ring.vel * dt;
 
-        // Gentle magnetic snap when very close to top alignment point and nearly stopped
-        const diff = this._normalizeAngle(ring.angle);
+        // Gentle magnetic snap when very close to target star bearing and nearly stopped
+        const diff = this.getRingErrorRadians(ring, i);
         if (Math.abs(diff) < this.alignTolerance * 0.6 && Math.abs(ring.vel) < 0.12 && rotateDir === 0) {
           ring.angle -= diff * Math.min(1, dt * 8);
         }
@@ -2118,6 +2216,7 @@
       // Back-to-front layered parallax stack
       renderer.drawAtmosphere(state, effectiveCameraX);
       renderer.drawStars(world.stars, state.elapsed, effectiveCameraX);
+      renderer.drawTargetStars(this.astrolabe, state.elapsed);
       renderer.drawCloudLayer(
         world.farClouds,
         state.elapsed,
