@@ -1671,6 +1671,57 @@
       ctx.restore();
     }
 
+    drawTutorialPanel(tutorial) {
+      if (!tutorial.visible) return;
+      const { ctx, viewport } = this;
+      const step = tutorial.getCurrentStep();
+      const doneAll = tutorial.completed;
+
+      const text = doneAll
+        ? "TUTORIAL COMPLETE · Safe skies, navigator!"
+        : step.instruction;
+      const sub = doneAll
+        ? "Press R for a new constellation · T to hide"
+        : `STEP ${tutorial.currentIndex + 1} / ${tutorial.steps.length} · ${step.title}  (T hide)`;
+
+      ctx.save();
+      ctx.font = '600 11.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      const w1 = ctx.measureText(text).width;
+      ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      const w2 = ctx.measureText(sub).width;
+
+      const boxW = Math.max(w1, w2) + 32;
+      const boxH = 48;
+      const x = 16;
+      const y = viewport.height - boxH - 18;
+
+      ctx.fillStyle = "rgba(8, 12, 24, 0.8)";
+      ctx.strokeStyle = doneAll ? "rgba(123, 224, 239, 0.65)" : "rgba(242, 198, 121, 0.48)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(x, y, boxW, boxH, 7);
+      ctx.fill();
+      ctx.stroke();
+
+      // Progress bar along top edge of tutorial panel
+      const pct = doneAll ? 1 : tutorial.currentIndex / tutorial.steps.length;
+      if (pct > 0) {
+        ctx.fillStyle = doneAll ? "#7be0ef" : "#f2c679";
+        ctx.fillRect(x + 2, y + 1, (boxW - 4) * pct, 2.5);
+      }
+
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      ctx.fillStyle = doneAll ? "#7be0ef" : "rgba(242, 198, 121, 0.85)";
+      ctx.fillText(sub, x + 14, y + 9);
+
+      ctx.font = '600 11.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      ctx.fillStyle = "#eef3fb";
+      ctx.fillText(text, x + 14, y + 25);
+      ctx.restore();
+    }
+
     drawPausedBanner() {
       const { ctx, viewport, palette } = this;
       ctx.save();
@@ -2312,6 +2363,84 @@
   }
 
   /**
+   * Progressive interactive tutorial introducing movement, winch controls,
+   * ring rotation, star bearings, and triangulation one step at a time.
+   */
+  class TutorialSystem {
+    constructor() {
+      this.visible = true;
+      this.currentIndex = 0;
+      this.completed = false;
+      this.hasRotatedRing = false;
+
+      this.steps = [
+        {
+          id: "move",
+          title: "MOVEMENT",
+          instruction: "Use A/D or ←/→ to walk, and Space to jump across the dock.",
+        },
+        {
+          id: "winch",
+          title: "WINCH CONTROLS",
+          instruction: "Press F to attach your tether to an anchor. Use Z/X to adjust length.",
+        },
+        {
+          id: "rotate",
+          title: "ALTITUDE RINGS",
+          instruction: "Select a ring (1–3) and rotate it with Q/E or by dragging on the dial.",
+        },
+        {
+          id: "bearing",
+          title: "STAR BEARINGS",
+          instruction: "Align a ring's star marker with its hollow diamond bearing notch.",
+        },
+        {
+          id: "triangulate",
+          title: "TRIANGULATION",
+          instruction: "Align all 3 rings so the bearing rays converge on the celestial target!",
+        },
+      ];
+    }
+
+    getCurrentStep() {
+      return this.steps[Math.min(this.currentIndex, this.steps.length - 1)];
+    }
+
+    markRingRotated() {
+      this.hasRotatedRing = true;
+    }
+
+    toggle() {
+      this.visible = !this.visible;
+    }
+
+    update(player, tether, astrolabe) {
+      if (this.completed) return;
+      const step = this.getCurrentStep();
+
+      let done = false;
+      if (step.id === "move") {
+        done = Math.abs(player.x) > 55 || !player.grounded;
+      } else if (step.id === "winch") {
+        done = tether.connected;
+      } else if (step.id === "rotate") {
+        done = this.hasRotatedRing || astrolabe.draggingIndex !== -1;
+      } else if (step.id === "bearing") {
+        done = astrolabe.getAlignedCount() >= 1;
+      } else if (step.id === "triangulate") {
+        done = astrolabe.allAligned;
+      }
+
+      if (done) {
+        this.currentIndex += 1;
+        if (this.currentIndex >= this.steps.length) {
+          this.completed = true;
+        }
+      }
+    }
+  }
+
+  /**
    * Core game engine orchestrating the requestAnimationFrame loop,
    * clamped delta time, parallax camera steering, and layered rendering.
    */
@@ -2325,6 +2454,7 @@
       this.player.respawn(this.world.platforms, this.viewport.height, 0);
       this.astrolabe = new AstrolabeWinch();
       this.tether = new TetherSystem();
+      this.tutorial = new TutorialSystem();
 
       this.running = false;
       this.rafId = null;
@@ -2405,6 +2535,8 @@
         if (!this.state.paused) {
           this.tether.toggle(this.player, this.world.platforms, this.viewport.height, this.state.elapsed);
         }
+      } else if (key === "t") {
+        this.tutorial.toggle();
       }
     }
 
@@ -2512,12 +2644,16 @@
       if (this.keys.has("q")) rotateDir -= 1;
       if (this.keys.has("e")) rotateDir += 1;
       const fineControl = this.keys.has("shift");
+      if (rotateDir !== 0) {
+        this.tutorial.markRingRotated();
+      }
       this.astrolabe.update(dt, rotateDir, fineControl);
 
       let reelDir = 0;
       if (this.keys.has("z")) reelDir -= 1; // Shorten cable
       if (this.keys.has("x")) reelDir += 1; // Lengthen cable
       this.tether.update(dt, this.player, reelDir, this.world.platforms, this.viewport.height, this.state.elapsed);
+      this.tutorial.update(this.player, this.tether, this.astrolabe);
 
       // Smoothly follow the player horizontally with the camera
       const targetCameraX = this.player.x + this.player.width * 0.5;
@@ -2576,6 +2712,7 @@
       );
       renderer.drawAstrolabeWinch(this.astrolabe, state.elapsed);
       renderer.drawTetherMeter(this.tether, this.astrolabe);
+      renderer.drawTutorialPanel(this.tutorial);
 
       if (state.paused) {
         renderer.drawPausedBanner();
