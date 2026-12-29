@@ -1318,14 +1318,18 @@
       ctx.arc(0, 0, 10, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Status readout beneath the dial
+      // Status & per-ring alignment readout beneath the dial
       const alignedCount = astrolabe.getAlignedCount();
+      const selRing = astrolabe.rings[astrolabe.selectedIndex];
+      const errDeg = Math.round(astrolabe.getRingErrorDegrees(selRing));
+      const errText = errDeg === 0 ? "0°" : `${errDeg > 0 ? "+" : ""}${errDeg}°`;
+
       ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
       ctx.fillStyle = astrolabe.allAligned ? "#7be0ef" : "rgba(242, 198, 121, 0.9)";
       ctx.fillText(
-        astrolabe.allAligned ? "TETHER LOCKED" : `WINCH ALIGN ${alignedCount}/3`,
+        astrolabe.allAligned ? "TETHER LOCKED" : `${selRing.name} ${errText} · ${alignedCount}/3`,
         0,
         outerR + 12
       );
@@ -1546,12 +1550,12 @@
   class AstrolabeWinch {
     constructor() {
       this.outerRadius = 92;
-      this.alignTolerance = 0.14; // radians (~8 deg)
+      this.alignTolerance = 0.1; // Tight accuracy: ~5.7 deg
 
       this.rings = [
-        { name: "OUTER", radius: 86, angle: 1.15, ticks: 36, majorStep: 3, speed: 1.35 },
-        { name: "MID", radius: 60, angle: -1.65, ticks: 24, majorStep: 4, speed: 1.65 },
-        { name: "INNER", radius: 34, angle: 2.35, ticks: 16, majorStep: 4, speed: 1.95 },
+        { name: "OUTER", radius: 86, angle: 1.15, vel: 0, ticks: 36, majorStep: 3, speed: 1.15, maxSpeed: 2.2 },
+        { name: "MID", radius: 60, angle: -1.65, vel: 0, ticks: 24, majorStep: 4, speed: 1.45, maxSpeed: 2.6 },
+        { name: "INNER", radius: 34, angle: 2.35, vel: 0, ticks: 16, majorStep: 4, speed: 1.75, maxSpeed: 3.0 },
       ];
 
       this.selectedIndex = 0;
@@ -1574,6 +1578,10 @@
       if (a > Math.PI) a -= Math.PI * 2;
       if (a < -Math.PI) a += Math.PI * 2;
       return a;
+    }
+
+    getRingErrorDegrees(ring) {
+      return (this._normalizeAngle(ring.angle) * 180) / Math.PI;
     }
 
     isRingAligned(ring) {
@@ -1651,17 +1659,38 @@
       this.draggingIndex = -1;
     }
 
-    update(dt, rotateDir) {
-      if (rotateDir !== 0 && this.draggingIndex === -1) {
-        const ring = this.rings[this.selectedIndex];
-        ring.angle += rotateDir * ring.speed * dt;
-      }
+    handleWheel(deltaY) {
+      if (this.hoveredIndex === -1) return false;
+      const ring = this.rings[this.hoveredIndex];
+      this.selectedIndex = this.hoveredIndex;
+      ring.vel = Math.max(-ring.maxSpeed, Math.min(ring.maxSpeed, ring.vel + deltaY * 0.008));
+      return true;
+    }
 
-      // Gentle magnetic snap when very close to top alignment point
+    update(dt, rotateDir, fineControl = false) {
+      const speedScale = fineControl ? 0.35 : 1;
+
       for (let i = 0; i < this.rings.length; i += 1) {
         const ring = this.rings[i];
+        if (this.draggingIndex === i) {
+          ring.vel = 0;
+          continue;
+        }
+
+        if (i === this.selectedIndex && rotateDir !== 0) {
+          const targetVel = rotateDir * ring.speed * speedScale;
+          ring.vel += (targetVel - ring.vel) * Math.min(1, dt * 12);
+        } else {
+          // Heavy brass damping when input is released
+          ring.vel *= Math.exp(-dt * 9);
+          if (Math.abs(ring.vel) < 0.005) ring.vel = 0;
+        }
+
+        ring.angle += ring.vel * dt;
+
+        // Gentle magnetic snap when very close to top alignment point and nearly stopped
         const diff = this._normalizeAngle(ring.angle);
-        if (this.draggingIndex !== i && Math.abs(diff) < this.alignTolerance * 0.65 && rotateDir === 0) {
+        if (Math.abs(diff) < this.alignTolerance * 0.6 && Math.abs(ring.vel) < 0.12 && rotateDir === 0) {
           ring.angle -= diff * Math.min(1, dt * 8);
         }
       }
@@ -1960,6 +1989,10 @@
     }
 
     _handleWheel(event) {
+      if (this.astrolabe.handleWheel(event.deltaY)) {
+        event.preventDefault();
+        return;
+      }
       if (!this.tether.connected) return;
       event.preventDefault();
       this.tether.adjustLength(event.deltaY * 0.25);
@@ -2058,7 +2091,8 @@
       let rotateDir = 0;
       if (this.keys.has("q")) rotateDir -= 1;
       if (this.keys.has("e")) rotateDir += 1;
-      this.astrolabe.update(dt, rotateDir);
+      const fineControl = this.keys.has("shift");
+      this.astrolabe.update(dt, rotateDir, fineControl);
 
       let reelDir = 0;
       if (this.keys.has("z")) reelDir -= 1; // Shorten cable
