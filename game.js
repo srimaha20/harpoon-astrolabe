@@ -1422,6 +1422,17 @@
         ctx.restore();
       }
 
+      // Warning cue when cable snaps and must be reconnected before continuing
+      if (this.tether && this.tether.state === "SNAPPED") {
+        ctx.save();
+        ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        ctx.fillStyle = "#ff6b57";
+        ctx.fillText("CABLE SNAPPED · Reconnect (F)", 0, -outerR - 44);
+        ctx.restore();
+      }
+
       // Faint dashed bearing sightline for the selected ring's target star
       const selTarget = astrolabe.targetStars[astrolabe.selectedIndex];
       if (selTarget) {
@@ -3046,6 +3057,7 @@
     }
 
     _handlePointerDown(event) {
+      if (this.tether.state === "SNAPPED") return;
       const rect = this.viewport.canvas.getBoundingClientRect();
       this.astrolabe.handlePointerDown(event.clientX - rect.left, event.clientY - rect.top, this.viewport);
     }
@@ -3128,8 +3140,10 @@
       this.player.update(dt, inputX, this.world.platforms, this.viewport.height, this.state.elapsed);
 
       let rotateDir = 0;
-      if (this.keys.has("q")) rotateDir -= 1;
-      if (this.keys.has("e")) rotateDir += 1;
+      if (this.tether.state !== "SNAPPED") {
+        if (this.keys.has("q")) rotateDir -= 1;
+        if (this.keys.has("e")) rotateDir += 1;
+      }
       const fineControl = this.keys.has("shift");
       if (rotateDir !== 0) {
         this.tutorial.markRingRotated();
@@ -3199,6 +3213,7 @@
         "rgba(32, 40, 68, 0.22)",
         0.65
       );
+      renderer.tether = this.tether;
       renderer.drawAstrolabeWinch(this.astrolabe, state.elapsed);
       renderer.drawTetherMeter(this.tether, this.astrolabe);
       renderer.drawHudStatus(this.astrolabe, this.tether);
