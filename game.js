@@ -1633,10 +1633,10 @@
       ctx.textBaseline = "top";
       ctx.fillStyle = barColor;
       const headerText = astrolabe.puzzleState === "WIN"
-        ? `CONSTELLATION LOCKED (${secs}s LEFT) — Press R for Next`
+        ? `STAGE ${astrolabe.stageIndex + 1} LOCKED (${secs}s LEFT) — Press R for Next`
         : astrolabe.puzzleState === "LOSE"
-          ? "DAWN EXPIRED — Press R to Retry"
-          : `DAWN COUNTDOWN · ${secs}s`;
+          ? `STAGE ${astrolabe.stageIndex + 1} EXPIRED — Press R to Retry`
+          : `STAGE ${astrolabe.stageIndex + 1} · ${astrolabe.getCurrentStage().title} · ${secs}s`;
       ctx.fillText(headerText, viewport.centerX, by + 11);
       ctx.restore();
     }
@@ -1927,9 +1927,16 @@
       this.solvedCount = 0;
 
       // Calm starter dawn countdown & puzzle completion state
+      this.stageIndex = 0;
+      this.stages = [
+        { title: "HARBOR CALIBRATION", duration: 90, activeRings: 1 },
+        { title: "DUAL BEARING", duration: 75, activeRings: 2 },
+        { title: "TRIANGULATION", duration: 60, activeRings: 3 },
+      ];
       this.dawnDuration = 90;
       this.timeRemaining = this.dawnDuration;
       this.puzzleState = "PLAYING"; // PLAYING | WIN | LOSE
+      this.loadStage(0);
 
       this.selectedIndex = 0;
       this.hoveredIndex = -1;
@@ -2047,21 +2054,54 @@
       return this.triangulation;
     }
 
-    scramble() {
-      this.celestialTarget = {
-        nx: 0.28 + Math.random() * 0.28,
-        ny: 0.28 + Math.random() * 0.16,
-      };
-      for (let i = 0; i < this.rings.length; i += 1) {
-        const star = this.targetStars[i];
-        star.bearing = this._normalizeAngle((Math.random() - 0.5) * Math.PI * 1.8);
-        const offset = (0.7 + Math.random() * 1.4) * (Math.random() < 0.5 ? 1 : -1);
-        this.rings[i].angle = star.bearing + offset;
-        this.rings[i].vel = 0;
+    getCurrentStage() {
+      if (this.stageIndex < this.stages.length) {
+        return this.stages[this.stageIndex];
       }
-      this.allAligned = false;
-      this.timeRemaining = this.dawnDuration;
+      return { title: "DEEP SKY FIX", duration: 55, activeRings: 3 };
+    }
+
+    loadStage(index) {
+      this.stageIndex = Math.max(0, index);
+      const stage = this.getCurrentStage();
+      this.dawnDuration = stage.duration;
+      this.timeRemaining = stage.duration;
       this.puzzleState = "PLAYING";
+      this.allAligned = false;
+
+      if (this.stageIndex === 0) {
+        // Stage 1: Only OUTER ring needs alignment
+        this.celestialTarget = { nx: 0.42, ny: 0.36 };
+        this.targetStars[0].bearing = 0.65;
+        this.targetStars[1].bearing = -0.9;
+        this.targetStars[2].bearing = 1.85;
+        this.rings[0].angle = 0.2;
+        this.rings[1].angle = this.targetStars[1].bearing;
+        this.rings[2].angle = this.targetStars[2].bearing;
+        this.selectedIndex = 0;
+      } else {
+        this.celestialTarget = {
+          nx: 0.28 + Math.random() * 0.28,
+          ny: 0.28 + Math.random() * 0.16,
+        };
+        for (let i = 0; i < this.rings.length; i += 1) {
+          const star = this.targetStars[i];
+          star.bearing = this._normalizeAngle((Math.random() - 0.5) * Math.PI * 1.8);
+          if (i < stage.activeRings) {
+            const offset = (0.55 + Math.random() * 1.15) * (Math.random() < 0.5 ? 1 : -1);
+            this.rings[i].angle = star.bearing + offset;
+          } else {
+            this.rings[i].angle = star.bearing; // Pre-aligned for gradual onboarding
+          }
+          this.rings[i].vel = 0;
+        }
+        this.selectedIndex = 0;
+      }
+    }
+
+    scramble() {
+      const nextIndex = this.puzzleState === "WIN" ? this.stageIndex + 1 : this.stageIndex;
+      this.loadStage(nextIndex);
     }
 
     _hitTestRing(px, py, viewport) {
