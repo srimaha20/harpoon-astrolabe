@@ -1168,7 +1168,7 @@
       const { ctx, viewport } = this;
       const center = astrolabe.getScreenCenter(viewport);
       const x = center.x;
-      const y = center.y + astrolabe.outerRadius + 30;
+      const y = center.y + astrolabe.outerRadius + 40;
       const barW = 148;
       const barH = 7;
 
@@ -1419,27 +1419,44 @@
         ctx.restore();
       }
 
-      // Draw each rotating altitude ring
+      // Draw each rotating altitude ring with arc-fill visual guide & alignment feedback
       for (let i = 0; i < astrolabe.rings.length; i += 1) {
         const ring = astrolabe.rings[i];
+        const star = astrolabe.targetStars[i];
         const isSelected = astrolabe.selectedIndex === i;
         const isHovered = astrolabe.hoveredIndex === i;
-        const isAligned = astrolabe.isRingAligned(ring);
+        const errRad = astrolabe.getRingErrorRadians(ring, i);
+        const absErr = Math.abs(errRad);
+        const isAligned = absErr <= astrolabe.alignTolerance;
+        const isClose = !isAligned && absErr <= 0.38; // ~22 deg
+
+        // Directional arc guide on selected ring showing shortest turn to target bearing
+        if (isSelected && !isAligned) {
+          const startA = ring.angle - Math.PI * 0.5;
+          const endA = star.bearing - Math.PI * 0.5;
+          ctx.save();
+          ctx.strokeStyle = isClose ? "rgba(242, 198, 121, 0.72)" : "rgba(217, 120, 95, 0.58)";
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(0, 0, ring.radius, startA, endA, errRad > 0);
+          ctx.stroke();
+          ctx.restore();
+        }
 
         ctx.save();
         ctx.rotate(ring.angle);
 
-        // Ring body
+        // Ring body with clear alignment state color
         ctx.beginPath();
         ctx.arc(0, 0, ring.radius, 0, Math.PI * 2);
         if (isAligned) {
           ctx.strokeStyle = "#7be0ef";
           ctx.lineWidth = isSelected ? 3.5 : 2.8;
         } else if (isSelected || isHovered) {
-          ctx.strokeStyle = "#f2c679";
+          ctx.strokeStyle = isClose ? "#f2c679" : "#d9785f";
           ctx.lineWidth = isSelected ? 3 : 2.4;
         } else {
-          ctx.strokeStyle = "rgba(229, 185, 111, 0.52)";
+          ctx.strokeStyle = isClose ? "rgba(242, 198, 121, 0.58)" : "rgba(217, 120, 95, 0.38)";
           ctx.lineWidth = 1.8;
         }
         ctx.stroke();
@@ -1487,23 +1504,65 @@
       ctx.arc(0, 0, 10, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Status & per-ring alignment readout beneath the dial
+      // Expanding success pulse ring on lock achievement
+      if (astrolabe.lockPulse > 0) {
+        const t = 1 - astrolabe.lockPulse;
+        ctx.save();
+        ctx.globalAlpha = astrolabe.lockPulse * 0.85;
+        ctx.strokeStyle = "#7be0ef";
+        ctx.lineWidth = 3 * astrolabe.lockPulse + 1;
+        ctx.beginPath();
+        ctx.arc(0, 0, outerR * (0.4 + t * 1.15), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Status, progress pips & per-ring alignment readout beneath the dial
       const alignedCount = astrolabe.getAlignedCount();
       const selRing = astrolabe.rings[astrolabe.selectedIndex];
       const errDeg = Math.round(astrolabe.getRingErrorDegrees(selRing));
       const errText = errDeg === 0 ? "0°" : `${errDeg > 0 ? "+" : ""}${errDeg}°`;
+      const turnHint = errDeg === 0 ? "" : errDeg > 0 ? " ⟲Q" : " ⟳E";
 
-      ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      // 3 progress pips (one per altitude ring)
+      for (let i = 0; i < astrolabe.rings.length; i += 1) {
+        const px = (i - 1) * 18;
+        const py = outerR + 14;
+        const aligned = astrolabe.isRingAligned(astrolabe.rings[i]);
+        const selected = astrolabe.selectedIndex === i;
+        ctx.fillStyle = aligned ? "#7be0ef" : "rgba(242, 198, 121, 0.25)";
+        ctx.strokeStyle = selected ? "#fff5dd" : aligned ? "#7be0ef" : "rgba(242, 198, 121, 0.55)";
+        ctx.lineWidth = selected ? 1.6 : 1;
+        ctx.beginPath();
+        ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
-      ctx.fillStyle = astrolabe.allAligned ? "#7be0ef" : "rgba(242, 198, 121, 0.9)";
+      ctx.fillStyle = astrolabe.allAligned ? "#7be0ef" : "rgba(242, 198, 121, 0.92)";
       ctx.fillText(
-        astrolabe.allAligned ? "CELESTIAL LOCK" : `${selTarget.name} ${errText} · ${alignedCount}/3`,
+        astrolabe.allAligned
+          ? `LOCKED · FIXES ${astrolabe.solvedCount}`
+          : `${selTarget.name} ${errText}${turnHint} · ${alignedCount}/3`,
         0,
-        outerR + 12
+        outerR + 24
       );
 
       ctx.restore();
+
+      // Subtle top-center success banner when constellation is solved
+      if (astrolabe.allAligned) {
+        ctx.save();
+        ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillStyle = "#b8f5ff";
+        ctx.fillText("CELESTIAL LOCK ACHIEVED — Press R for next constellation", viewport.centerX, 20);
+        ctx.restore();
+      }
     }
 
     _drawStarMarker(x, y, size, color, glowing) {
@@ -1736,6 +1795,8 @@
       // Normalized target celestial coordinate where true bearings converge
       this.celestialTarget = { nx: 0.42, ny: 0.36 };
       this.triangulation = null;
+      this.lockPulse = 0;
+      this.solvedCount = 0;
 
       this.selectedIndex = 0;
       this.hoveredIndex = -1;
@@ -1952,7 +2013,15 @@
         }
       }
 
+      const wasAligned = this.allAligned;
       this.allAligned = this.getAlignedCount() === this.rings.length;
+      if (this.allAligned && !wasAligned) {
+        this.lockPulse = 1;
+        this.solvedCount += 1;
+      }
+      if (this.lockPulse > 0) {
+        this.lockPulse = Math.max(0, this.lockPulse - dt * 1.4);
+      }
     }
   }
 
