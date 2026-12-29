@@ -1642,6 +1642,19 @@
           ? `STAGE ${astrolabe.stageIndex + 1} EXPIRED — Press R to Retry`
           : `STAGE ${astrolabe.stageIndex + 1} · ${astrolabe.getCurrentStage().title} · ${secs}s`;
       ctx.fillText(headerText, viewport.centerX, by + 11);
+
+      if (astrolabe.stageIndex >= 1 && astrolabe.puzzleState === "PLAYING" && this.wind && this.tether) {
+        const nodesOk = astrolabe.areAllNodesAligned();
+        const tokCount = this.wind.getLockedTokenCount();
+        const tetherOk = this.tether.connected && this.tether.state !== "SNAPPED";
+        ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+        ctx.fillStyle = "rgba(205, 218, 238, 0.8)";
+        ctx.fillText(
+          `NODES ${nodesOk ? "✓" : "○"} · TOKENS ${tokCount}/3 · TETHER ${tetherOk ? "✓" : "○"}`,
+          viewport.centerX,
+          by + 27
+        );
+      }
       ctx.restore();
     }
 
@@ -2476,7 +2489,7 @@
       return true;
     }
 
-    update(dt, rotateDir, fineControl = false) {
+    update(dt, rotateDir, fineControl = false, extraReady = true) {
       const speedScale = fineControl ? 0.35 : 1;
 
       for (let i = 0; i < this.rings.length; i += 1) {
@@ -2509,7 +2522,12 @@
 
       if (this.puzzleState === "PLAYING") {
         this.timeRemaining = Math.max(0, this.timeRemaining - dt);
-        if (this.allAligned && !wasAligned) {
+        const canWin = this.stageIndex === 0 ? this.allAligned : this.allAligned && extraReady;
+        if (canWin && !wasAligned) {
+          this.lockPulse = 1;
+          this.solvedCount += 1;
+          this.puzzleState = "WIN";
+        } else if (canWin && this.solvedCount < this.stageIndex + 1) {
           this.lockPulse = 1;
           this.solvedCount += 1;
           this.puzzleState = "WIN";
@@ -3148,7 +3166,10 @@
       if (rotateDir !== 0) {
         this.tutorial.markRingRotated();
       }
-      this.astrolabe.update(dt, rotateDir, fineControl);
+      const extraReady = this.wind.getLockedTokenCount() === this.wind.tokens.length &&
+        this.tether.connected &&
+        this.tether.state !== "SNAPPED";
+      this.astrolabe.update(dt, rotateDir, fineControl, extraReady);
 
       let reelDir = 0;
       if (this.keys.has("z")) reelDir -= 1; // Shorten cable
@@ -3214,6 +3235,7 @@
         0.65
       );
       renderer.tether = this.tether;
+      renderer.wind = this.wind;
       renderer.drawAstrolabeWinch(this.astrolabe, state.elapsed);
       renderer.drawTetherMeter(this.tether, this.astrolabe);
       renderer.drawHudStatus(this.astrolabe, this.tether);
