@@ -1800,6 +1800,82 @@
       ctx.restore();
     }
 
+    drawEndOverlay(astrolabe, elapsed) {
+      if (astrolabe.puzzleState === "PLAYING") return;
+      const { ctx, viewport } = this;
+      const isWin = astrolabe.puzzleState === "WIN";
+      const secs = Math.max(0, Math.ceil(astrolabe.timeRemaining));
+      const levelNum = astrolabe.stageIndex + 1;
+      const nextNum = levelNum + 1;
+
+      ctx.save();
+      // Subtle dimmed atmospheric veil
+      ctx.fillStyle = "rgba(6, 9, 17, 0.46)";
+      ctx.fillRect(0, 0, viewport.width, viewport.height);
+
+      // Expanding completion shockwave rings on win
+      if (isWin && astrolabe.lockPulse > 0) {
+        const t = 1 - astrolabe.lockPulse;
+        ctx.globalAlpha = astrolabe.lockPulse * 0.7;
+        ctx.strokeStyle = "#7be0ef";
+        ctx.lineWidth = 3 * astrolabe.lockPulse + 1;
+        ctx.beginPath();
+        ctx.arc(viewport.centerX, viewport.centerY, 60 + t * 260, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = "#f2c679";
+        ctx.lineWidth = 2 * astrolabe.lockPulse + 0.5;
+        ctx.beginPath();
+        ctx.arc(viewport.centerX, viewport.centerY, 30 + t * 190, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      // Centered brass-framed result card
+      const cardW = Math.min(380, viewport.width - 40);
+      const cardH = 148;
+      const cx = viewport.centerX;
+      const cy = viewport.centerY - 6 + Math.sin(elapsed * 2.2) * 2;
+
+      ctx.fillStyle = "rgba(10, 16, 30, 0.9)";
+      ctx.strokeStyle = isWin ? "#7be0ef" : "#ff6b57";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(cx - cardW * 0.5, cy - cardH * 0.5, cardW, cardH, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      ctx.font = '700 18px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      ctx.fillStyle = isWin ? "#b8f5ff" : "#ff6b57";
+      ctx.fillText(isWin ? `LEVEL ${levelNum} COMPLETE!` : "DAWN HAS BROKEN", cx, cy - 36);
+
+      ctx.font = '500 11.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      ctx.fillStyle = "#eef3fb";
+      const msg = isWin
+        ? `All star bearings triangulated with ${secs}s to spare.`
+        : `Aligned ${astrolabe.getAlignedCount()}/3 rings before dawn expired.`;
+      ctx.fillText(msg, cx, cy - 4);
+
+      ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      ctx.fillStyle = isWin ? "#f2c679" : "rgba(242, 198, 121, 0.9)";
+      ctx.fillText(
+        isWin ? `Press Enter or R  →  Level ${nextNum}` : "Press Enter or R  →  Restart Level",
+        cx,
+        cy + 28
+      );
+
+      if (isWin) {
+        ctx.font = '500 10px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+        ctx.fillStyle = "rgba(205, 218, 238, 0.72)";
+        ctx.fillText("Press Backspace to restart current level", cx, cy + 50);
+      }
+
+      ctx.restore();
+    }
+
     drawPausedBanner() {
       const { ctx, viewport, palette } = this;
       ctx.save();
@@ -2648,6 +2724,12 @@
         this.astrolabe.selectRing(Number(key) - 1);
       } else if (key === "r") {
         this.astrolabe.scramble();
+      } else if (key === "enter" && this.astrolabe.puzzleState !== "PLAYING") {
+        event.preventDefault();
+        this.astrolabe.scramble();
+      } else if (key === "backspace" && this.astrolabe.puzzleState === "WIN") {
+        event.preventDefault();
+        this.astrolabe.loadStage(this.astrolabe.stageIndex);
       } else if (key === "f") {
         event.preventDefault();
         if (!this.state.paused) {
@@ -2832,6 +2914,7 @@
       renderer.drawTetherMeter(this.tether, this.astrolabe);
       renderer.drawHudStatus(this.astrolabe, this.tether);
       renderer.drawTutorialPanel(this.tutorial);
+      renderer.drawEndOverlay(this.astrolabe, state.elapsed);
 
       if (state.paused) {
         renderer.drawPausedBanner();
