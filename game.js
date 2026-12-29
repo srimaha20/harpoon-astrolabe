@@ -1207,6 +1207,93 @@
       ctx.restore();
     }
 
+    drawTriangulation(astrolabe, elapsed) {
+      const { ctx, viewport } = this;
+      const tri = astrolabe.computeTriangulation(viewport);
+      if (!tri) return;
+
+      const locked = astrolabe.allAligned && tri.errorPx < 18;
+      const rayColor = locked ? "rgba(123, 224, 239, 0.55)" : "rgba(242, 198, 121, 0.24)";
+
+      ctx.save();
+
+      // Cast bearing rays from each target star toward the triangulated intersection
+      ctx.setLineDash([5, 7]);
+      ctx.lineWidth = locked ? 1.5 : 1;
+      ctx.strokeStyle = rayColor;
+      for (let i = 0; i < tri.rays.length; i += 1) {
+        const r = tri.rays[i];
+        ctx.beginPath();
+        ctx.moveTo(r.x, r.y);
+        ctx.lineTo(r.x + r.dx * 900, r.y + r.dy * 900);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      // Draw error triangle formed by the 3 pairwise ray intersections
+      if (tri.points.length === 3) {
+        ctx.fillStyle = locked ? "rgba(123, 224, 239, 0.14)" : "rgba(242, 198, 121, 0.08)";
+        ctx.strokeStyle = locked ? "rgba(123, 224, 239, 0.72)" : "rgba(242, 198, 121, 0.42)";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(tri.points[0].x, tri.points[0].y);
+        ctx.lineTo(tri.points[1].x, tri.points[1].y);
+        ctx.lineTo(tri.points[2].x, tri.points[2].y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Estimated celestial target reticle at centroid
+      const cx = tri.centroid.x;
+      const cy = tri.centroid.y;
+      if (cx > -80 && cx < viewport.width + 80 && cy > -80 && cy < viewport.height + 80) {
+        const pulse = 0.88 + 0.12 * Math.sin(elapsed * 4.2);
+        const r = (locked ? 20 : 12) * pulse;
+
+        if (locked) {
+          const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, 44 * pulse);
+          glow.addColorStop(0, "rgba(123, 224, 239, 0.9)");
+          glow.addColorStop(0.45, "rgba(242, 198, 121, 0.25)");
+          glow.addColorStop(1, "rgba(123, 224, 239, 0)");
+          ctx.fillStyle = glow;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 44 * pulse, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.strokeStyle = locked ? "#7be0ef" : "rgba(242, 198, 121, 0.75)";
+        ctx.lineWidth = locked ? 2 : 1.3;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Crosshair ticks
+        ctx.beginPath();
+        ctx.moveTo(cx - r - 5, cy);
+        ctx.lineTo(cx - r + 4, cy);
+        ctx.moveTo(cx + r - 4, cy);
+        ctx.lineTo(cx + r + 5, cy);
+        ctx.moveTo(cx, cy - r - 5);
+        ctx.lineTo(cx, cy - r + 4);
+        ctx.moveTo(cx, cy + r - 4);
+        ctx.lineTo(cx, cy + r + 5);
+        ctx.stroke();
+
+        ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillStyle = locked ? "#b8f5ff" : "rgba(242, 198, 121, 0.85)";
+        ctx.fillText(
+          locked ? "CELESTIAL LOCK" : `EST. FIX · ERR ${Math.round(tri.errorPx)}px`,
+          cx,
+          cy + r + 7
+        );
+      }
+
+      ctx.restore();
+    }
+
     drawTargetStars(astrolabe, elapsed) {
       const { ctx, viewport } = this;
       const { width, height } = viewport;
@@ -1411,7 +1498,7 @@
       ctx.textBaseline = "top";
       ctx.fillStyle = astrolabe.allAligned ? "#7be0ef" : "rgba(242, 198, 121, 0.9)";
       ctx.fillText(
-        astrolabe.allAligned ? "TETHER LOCKED" : `${selTarget.name} ${errText} · ${alignedCount}/3`,
+        astrolabe.allAligned ? "CELESTIAL LOCK" : `${selTarget.name} ${errText} · ${alignedCount}/3`,
         0,
         outerR + 12
       );
@@ -1646,6 +1733,10 @@
         { name: "ALTAIR-D", nx: 0.62, ny: 0.26, bearing: 1.85 },
       ];
 
+      // Normalized target celestial coordinate where true bearings converge
+      this.celestialTarget = { nx: 0.42, ny: 0.36 };
+      this.triangulation = null;
+
       this.selectedIndex = 0;
       this.hoveredIndex = -1;
       this.draggingIndex = -1;
@@ -1696,7 +1787,75 @@
       }
     }
 
+    _intersectRays(r1, r2) {
+      const denom = r1.dx * r2.dy - r1.dy * r2.dx;
+      if (Math.abs(denom) < 1e-4) return null;
+      const rx = r2.x - r1.x;
+      const ry = r2.y - r1.y;
+      const t = (rx * r2.dy - ry * r2.dx) / denom;
+      return { x: r1.x + r1.dx * t, y: r1.y + r1.dy * t };
+    }
+
+    /**
+     * Mathematical 2D triangulation using pairwise intersections of the 3 star bearing rays.
+     * Each ray rotates away from the true celestial target by its ring's angular error.
+     */
+    computeTriangulation(viewport) {
+      const tx = this.celestialTarget.nx * viewport.width;
+      const ty = this.celestialTarget.ny * viewport.height;
+
+      const rays = [];
+      for (let i = 0; i < this.targetStars.length; i += 1) {
+        const star = this.targetStars[i];
+        const sx = star.nx * viewport.width;
+        const sy = star.ny * viewport.height;
+        const baseAngle = Math.atan2(ty - sy, tx - sx);
+        const err = this.getRingErrorRadians(this.rings[i], i);
+        const angle = baseAngle + err;
+        rays.push({ x: sx, y: sy, dx: Math.cos(angle), dy: Math.sin(angle) });
+      }
+
+      const pairs = [
+        [0, 1],
+        [1, 2],
+        [0, 2],
+      ];
+      const points = [];
+      for (let p = 0; p < pairs.length; p += 1) {
+        const hit = this._intersectRays(rays[pairs[p][0]], rays[pairs[p][1]]);
+        if (hit && Number.isFinite(hit.x) && Number.isFinite(hit.y)) {
+          points.push(hit);
+        }
+      }
+
+      if (points.length === 0) {
+        this.triangulation = { rays, points: [], centroid: { x: tx, y: ty }, errorPx: 999 };
+        return this.triangulation;
+      }
+
+      let sumX = 0;
+      let sumY = 0;
+      for (let i = 0; i < points.length; i += 1) {
+        sumX += points[i].x;
+        sumY += points[i].y;
+      }
+      const centroid = { x: sumX / points.length, y: sumY / points.length };
+
+      let errSum = 0;
+      for (let i = 0; i < points.length; i += 1) {
+        errSum += Math.hypot(points[i].x - centroid.x, points[i].y - centroid.y);
+      }
+      const errorPx = errSum / points.length;
+
+      this.triangulation = { rays, points, centroid, errorPx };
+      return this.triangulation;
+    }
+
     scramble() {
+      this.celestialTarget = {
+        nx: 0.28 + Math.random() * 0.28,
+        ny: 0.28 + Math.random() * 0.16,
+      };
       for (let i = 0; i < this.rings.length; i += 1) {
         const star = this.targetStars[i];
         star.bearing = this._normalizeAngle((Math.random() - 0.5) * Math.PI * 1.8);
@@ -2216,6 +2375,7 @@
       // Back-to-front layered parallax stack
       renderer.drawAtmosphere(state, effectiveCameraX);
       renderer.drawStars(world.stars, state.elapsed, effectiveCameraX);
+      renderer.drawTriangulation(this.astrolabe, state.elapsed);
       renderer.drawTargetStars(this.astrolabe, state.elapsed);
       renderer.drawCloudLayer(
         world.farClouds,
