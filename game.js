@@ -1793,6 +1793,83 @@
       ctx.restore();
     }
 
+    drawWindAndTokens(wind, cameraX, elapsed, platforms) {
+      const { ctx, viewport } = this;
+
+      // Sweeping translucent wind streak lines
+      if (wind.intensity > 0.05) {
+        ctx.save();
+        ctx.lineCap = "round";
+        for (let i = 0; i < wind.streaks.length; i += 1) {
+          const s = wind.streaks[i];
+          ctx.globalAlpha = s.alpha * wind.intensity;
+          ctx.strokeStyle = "#cfe9ff";
+          ctx.lineWidth = s.thickness;
+          ctx.beginPath();
+          ctx.moveTo(s.x, s.y);
+          ctx.lineTo(s.x - wind.direction * s.length * (0.6 + wind.intensity * 0.6), s.y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Lightweight brass/cyan puzzle tokens resting on exposed platforms
+      for (let i = 0; i < wind.tokens.length; i += 1) {
+        const tok = wind.tokens[i];
+        const p = platforms[tok.platformIndex];
+        if (!p) continue;
+        const topY = this.getPlatformTopY(p, viewport.height, elapsed);
+        const sx = p.x + tok.offsetX - cameraX + viewport.centerX;
+        const sy = topY - 12 + Math.sin(elapsed * 3.2 + tok.phase) * 2;
+
+        ctx.save();
+        ctx.translate(sx, sy);
+
+        const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 14);
+        glow.addColorStop(0, "rgba(123, 224, 239, 0.7)");
+        glow.addColorStop(1, "rgba(123, 224, 239, 0)");
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(0, 0, 14, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#f2c679";
+        ctx.strokeStyle = "#7be0ef";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(0, 0, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // Compact wind indicator badge beneath the HUD status card
+      const bx = 16;
+      const by = 114;
+      const arrow = wind.direction > 0 ? "→" : "←";
+      const active = wind.intensity > 0.1;
+      const label = active
+        ? `WIND ${arrow} ${Math.round(wind.intensity * 100)}%`
+        : "WIND CALM";
+
+      ctx.save();
+      ctx.fillStyle = "rgba(8, 12, 24, 0.72)";
+      ctx.strokeStyle = active ? "rgba(123, 224, 239, 0.55)" : "rgba(242, 198, 121, 0.25)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, 132, 22, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = active ? "#7be0ef" : "rgba(205, 218, 238, 0.72)";
+      ctx.fillText(label, bx + 10, by + 11);
+      ctx.restore();
+    }
+
     drawEndOverlay(astrolabe, elapsed) {
       if (astrolabe.puzzleState === "PLAYING") return;
       const { ctx, viewport } = this;
@@ -2681,6 +2758,92 @@
   }
 
   /**
+   * Periodic wind gust system with direction, smooth intensity envelope,
+   * sweeping visual streaks, and lightweight puzzle tokens on platforms.
+   */
+  class WindSystem {
+    constructor(viewportWidth, viewportHeight) {
+      this.direction = 1; // +1 east, -1 west
+      this.intensity = 0; // 0..1 smooth envelope
+      this.isGusting = false;
+      this.timer = 4.5; // time until next phase toggle
+      this.gustDuration = 4.0;
+      this.calmDuration = 5.5;
+      this.phaseElapsed = 0;
+
+      this.streaks = Array.from({ length: 24 }, () => ({
+        x: Math.random() * Math.max(800, viewportWidth),
+        y: Math.random() * Math.max(400, viewportHeight * 0.85),
+        length: 45 + Math.random() * 90,
+        speed: 320 + Math.random() * 280,
+        thickness: 0.8 + Math.random() * 1.4,
+        alpha: 0.16 + Math.random() * 0.24,
+      }));
+
+      this.tokens = [
+        { platformIndex: 0, offsetX: -30, vx: 0, phase: 0.4 },
+        { platformIndex: 1, offsetX: 60, vx: 0, phase: 1.7 },
+        { platformIndex: 2, offsetX: -20, vx: 0, phase: 2.9 },
+      ];
+    }
+
+    update(dt, platforms, viewportWidth, viewportHeight) {
+      this.timer -= dt;
+      this.phaseElapsed += dt;
+
+      if (this.timer <= 0) {
+        this.isGusting = !this.isGusting;
+        this.phaseElapsed = 0;
+        if (this.isGusting) {
+          this.direction = Math.random() < 0.5 ? 1 : -1;
+          this.gustDuration = 3.5 + Math.random() * 2.0;
+          this.timer = this.gustDuration;
+        } else {
+          this.calmDuration = 5.0 + Math.random() * 3.0;
+          this.timer = this.calmDuration;
+        }
+      }
+
+      // Smooth ramp-up / ramp-down intensity envelope
+      const targetIntensity = this.isGusting
+        ? Math.sin((this.phaseElapsed / Math.max(0.1, this.gustDuration)) * Math.PI)
+        : 0;
+      this.intensity += (Math.max(0, targetIntensity) - this.intensity) * Math.min(1, dt * 4);
+
+      // Move wind streaks
+      const w = Math.max(800, viewportWidth);
+      const h = Math.max(400, viewportHeight * 0.85);
+      for (let i = 0; i < this.streaks.length; i += 1) {
+        const s = this.streaks[i];
+        s.x += this.direction * s.speed * (0.4 + this.intensity) * dt;
+        if (s.x > w + 120) s.x = -120;
+        if (s.x < -120) s.x = w + 120;
+        if (s.y > h) s.y = Math.random() * h;
+      }
+
+      // Push lightweight puzzle tokens across their exposed platforms
+      const windAccel = this.direction * this.intensity * 190;
+      for (let i = 0; i < this.tokens.length; i += 1) {
+        const tok = this.tokens[i];
+        const p = platforms[tok.platformIndex];
+        if (!p) continue;
+        tok.vx += windAccel * dt;
+        tok.vx *= Math.exp(-dt * 2.8); // Surface friction
+        tok.offsetX += tok.vx * dt;
+
+        const maxOffset = Math.max(20, p.width * 0.5 - 16);
+        if (tok.offsetX < -maxOffset) {
+          tok.offsetX = -maxOffset;
+          tok.vx = 0;
+        } else if (tok.offsetX > maxOffset) {
+          tok.offsetX = maxOffset;
+          tok.vx = 0;
+        }
+      }
+    }
+  }
+
+  /**
    * Core game engine orchestrating the requestAnimationFrame loop,
    * clamped delta time, parallax camera steering, and layered rendering.
    */
@@ -2695,6 +2858,7 @@
       this.astrolabe = new AstrolabeWinch();
       this.tether = new TetherSystem();
       this.tutorial = new TutorialSystem();
+      this.wind = new WindSystem(this.viewport.width, this.viewport.height);
 
       this.running = false;
       this.rafId = null;
@@ -2916,6 +3080,7 @@
       if (this.keys.has("z")) reelDir -= 1; // Shorten cable
       if (this.keys.has("x")) reelDir += 1; // Lengthen cable
       this.tether.update(dt, this.player, reelDir, this.world.platforms, this.viewport.height, this.state.elapsed);
+      this.wind.update(dt, this.world.platforms, this.viewport.width, this.viewport.height);
       this.tutorial.update(this.player, this.tether, this.astrolabe);
 
       // Smoothly follow the player horizontally with the camera
@@ -2960,6 +3125,7 @@
         0.92
       );
       renderer.drawPlatforms(world.platforms, state.elapsed, effectiveCameraX);
+      renderer.drawWindAndTokens(this.wind, effectiveCameraX, state.elapsed, world.platforms);
       renderer.drawStarterGuide(state.elapsed, effectiveCameraX, this.astrolabe, this.tether);
       renderer.drawTether(this.tether, this.player, effectiveCameraX, state.elapsed, world.platforms);
       renderer.drawPlayer(this.player, effectiveCameraX, state.elapsed);
