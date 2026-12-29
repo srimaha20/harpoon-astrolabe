@@ -231,55 +231,62 @@
         },
       ];
 
-      // Layer 6: Floating platforms & main Sky-Whale Cloud Dock (0.48x - 0.72x parallax)
+      // Layer 6: Playable floating platforms & main Sky-Whale Cloud Dock (world space 1.0x)
       this.platforms = [
         {
-          x: 180,
-          ny: 0.66,
-          width: 190,
+          x: -360,
+          ny: 0.68,
+          width: 210,
           depth: 86,
-          parallax: 0.46,
-          bobAmp: 7,
+          bobAmp: 5,
           bobSpeed: 0.7,
           phase: 0.3,
           kind: "garden",
           hasLantern: true,
         },
         {
-          x: 680,
-          ny: 0.58,
+          x: 0,
+          ny: 0.62,
           width: 390,
           depth: 138,
-          parallax: 0.58,
-          bobAmp: 5,
+          bobAmp: 4,
           bobSpeed: 0.52,
           phase: 1.5,
-          kind: "dock", // Hero Sky-Whale Cloud Dock
+          kind: "dock", // Hero Sky-Whale Cloud Dock (spawn platform)
           hasLantern: true,
         },
         {
-          x: 1290,
-          ny: 0.68,
-          width: 220,
+          x: 370,
+          ny: 0.58,
+          width: 210,
           depth: 94,
-          parallax: 0.66,
-          bobAmp: 8,
+          bobAmp: 6,
           bobSpeed: 0.65,
           phase: 3.2,
           kind: "beacon",
           hasLantern: true,
         },
         {
-          x: 1720,
-          ny: 0.61,
-          width: 165,
-          depth: 74,
-          parallax: 0.52,
-          bobAmp: 9,
+          x: 680,
+          ny: 0.64,
+          width: 195,
+          depth: 78,
+          bobAmp: 7,
           bobSpeed: 0.78,
           phase: 4.8,
           kind: "garden",
           hasLantern: false,
+        },
+        {
+          x: 980,
+          ny: 0.59,
+          width: 240,
+          depth: 98,
+          bobAmp: 5,
+          bobSpeed: 0.6,
+          phase: 2.4,
+          kind: "beacon",
+          hasLantern: true,
         },
       ];
 
@@ -620,14 +627,20 @@
       }
     }
 
+    getPlatformTopY(platform, viewportHeight, elapsed) {
+      return platform.ny * viewportHeight + Math.sin(elapsed * platform.bobSpeed + platform.phase) * platform.bobAmp;
+    }
+
     drawPlatforms(platforms, elapsed, cameraX) {
       const { ctx, viewport } = this;
-      const span = Math.max(viewport.width + 650, 2250);
 
       for (let i = 0; i < platforms.length; i += 1) {
         const p = platforms[i];
-        const x = wrap(p.x - cameraX * p.parallax, span) - 320;
-        const y = p.ny * viewport.height + Math.sin(elapsed * p.bobSpeed + p.phase) * p.bobAmp;
+        const x = p.x - cameraX + viewport.centerX;
+        const y = this.getPlatformTopY(p, viewport.height, elapsed);
+
+        // Cull offscreen platforms
+        if (x + p.width < -120 || x - p.width > viewport.width + 120) continue;
 
         ctx.save();
         ctx.translate(x, y);
@@ -917,15 +930,114 @@
       ctx.restore();
     }
 
-    drawDebugOverlay(metrics, state) {
+    drawPlayer(player, cameraX, elapsed) {
+      const { ctx, viewport } = this;
+      const screenX = player.x - cameraX + viewport.centerX;
+      const screenY = player.y;
+
+      ctx.save();
+      ctx.translate(screenX + player.width * 0.5, screenY + player.height);
+
+      // Soft grounded contact shadow
+      if (player.grounded) {
+        ctx.fillStyle = "rgba(10, 14, 26, 0.38)";
+        ctx.beginPath();
+        ctx.ellipse(0, 1, 13, 3.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Subtle landing squash / jump stretch
+      const stretchX = player.scaleX;
+      const stretchY = player.scaleY;
+      ctx.scale(player.facing * stretchX, stretchY);
+
+      const isMoving = Math.abs(player.vx) > 15;
+      const stride = player.grounded && isMoving ? Math.sin(player.walkPhase) * 7 : 0;
+      const airPose = !player.grounded ? 1 : 0;
+
+      // Fluttering crimson scarf trailing behind the player
+      const scarfWave = Math.sin(elapsed * 9) * 3.5;
+      ctx.fillStyle = "#d96b52";
+      ctx.beginPath();
+      ctx.moveTo(-4, -30);
+      ctx.quadraticCurveTo(
+        -16 - Math.abs(player.vx) * 0.03,
+        -29 + scarfWave - player.vy * 0.015,
+        -24 - Math.abs(player.vx) * 0.04,
+        -21 + scarfWave * 1.2 - player.vy * 0.02
+      );
+      ctx.lineTo(-19 - Math.abs(player.vx) * 0.03, -17 + scarfWave * 0.8);
+      ctx.quadraticCurveTo(-12, -23, -2, -25);
+      ctx.closePath();
+      ctx.fill();
+
+      // Harpoon / astrolabe brass pack on back
+      ctx.fillStyle = "#8a6838";
+      ctx.beginPath();
+      ctx.roundRect(-13, -28, 7, 15, 2);
+      ctx.fill();
+      ctx.strokeStyle = "#f2c679";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // Legs / boots
+      ctx.strokeStyle = "#262538";
+      ctx.lineWidth = 5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(-3, -13);
+      ctx.lineTo(-3 - stride + airPose * 3, -2 - airPose * 3);
+      ctx.moveTo(3, -13);
+      ctx.lineTo(3 + stride - airPose * 2, -2 - airPose * 5);
+      ctx.stroke();
+
+      // Aviator coat torso
+      ctx.fillStyle = "#d9ccb4";
+      ctx.beginPath();
+      ctx.roundRect(-8, -30, 16, 19, 4);
+      ctx.fill();
+
+      // Brass belt accent
+      ctx.fillStyle = "#5c3d32";
+      ctx.fillRect(-8, -17, 16, 3);
+      ctx.fillStyle = "#f2c679";
+      ctx.fillRect(-2, -17.5, 4, 4);
+
+      // Head
+      ctx.fillStyle = "#f2d6b6";
+      ctx.beginPath();
+      ctx.arc(0, -37, 8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Explorer hat brim & dome
+      ctx.fillStyle = "#3a4563";
+      ctx.beginPath();
+      ctx.ellipse(0, -42, 11, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(0, -43, 7, Math.PI, 0);
+      ctx.fill();
+
+      // Glowing cyan goggle lens
+      ctx.fillStyle = "#7be0ef";
+      ctx.beginPath();
+      ctx.arc(4.2, -37.5, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    drawDebugOverlay(metrics, state, player) {
       const { ctx, palette } = this;
       const lines = [
         `STATUS   : ${state.paused ? "PAUSED" : "RUNNING"}`,
         `FPS      : ${metrics.fps.toFixed(1)}`,
         `DT       : ${(metrics.dt * 1000).toFixed(2)} ms`,
+        `PLAYER   : (${Math.round(player.x)}, ${Math.round(player.y)})`,
+        `VEL      : (${Math.round(player.vx)}, ${Math.round(player.vy)})`,
+        `GROUNDED : ${player.grounded ? "YES" : "NO"}`,
         `CAMERA X : ${state.cameraX.toFixed(1)} px`,
         `VIEW     : ${this.viewport.width} x ${this.viewport.height} (DPR ${this.viewport.dpr.toFixed(2)})`,
-        `RESIZES  : ${this.viewport.resizeCount}`,
       ];
 
       const paddingX = 12;
@@ -976,8 +1088,165 @@
 
       ctx.font = '12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
       ctx.fillStyle = palette.textMuted;
-      ctx.fillText("Press Space or P to resume", viewport.centerX, viewport.centerY + 14);
+      ctx.fillText("Press P to resume", viewport.centerX, viewport.centerY + 14);
       ctx.restore();
+    }
+  }
+
+  /**
+   * Player character with horizontal acceleration/friction, gravity, variable-height jump,
+   * coyote time, jump buffering, and one-way floating platform collisions.
+   */
+  class Player {
+    constructor(spawnX = 0, spawnY = 0) {
+      this.spawnX = spawnX;
+      this.spawnY = spawnY;
+
+      this.width = 24;
+      this.height = 44;
+
+      this.x = spawnX;
+      this.y = spawnY;
+      this.vx = 0;
+      this.vy = 0;
+      this.facing = 1;
+
+      this.grounded = false;
+      this.standingPlatform = null;
+      this.coyoteTimer = 0;
+      this.jumpBufferTimer = 0;
+
+      this.walkPhase = 0;
+      this.scaleX = 1;
+      this.scaleY = 1;
+
+      this.moveSpeed = 260;
+      this.groundAccel = 1900;
+      this.airAccel = 1250;
+      this.friction = 1800;
+      this.gravity = 1280;
+      this.jumpVelocity = -530;
+      this.maxFallSpeed = 760;
+      this.coyoteDuration = 0.12;
+      this.jumpBufferDuration = 0.12;
+    }
+
+    respawn(platforms, viewportHeight, elapsed) {
+      const dock = platforms.find((p) => p.kind === "dock") || platforms[0];
+      const topY = dock.ny * viewportHeight + Math.sin(elapsed * dock.bobSpeed + dock.phase) * dock.bobAmp;
+      this.x = dock.x - this.width * 0.5;
+      this.y = topY - this.height;
+      this.vx = 0;
+      this.vy = 0;
+      this.grounded = true;
+      this.standingPlatform = dock;
+      this.scaleX = 1;
+      this.scaleY = 1;
+    }
+
+    queueJump() {
+      this.jumpBufferTimer = this.jumpBufferDuration;
+    }
+
+    releaseJump() {
+      if (this.vy < -180) {
+        this.vy *= 0.55;
+      }
+    }
+
+    update(dt, inputX, platforms, viewportHeight, elapsed) {
+      // Timers
+      if (this.grounded) {
+        this.coyoteTimer = this.coyoteDuration;
+      } else {
+        this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+      }
+      this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
+
+      // Horizontal acceleration & friction
+      const accel = this.grounded ? this.groundAccel : this.airAccel;
+      if (inputX !== 0) {
+        this.facing = inputX > 0 ? 1 : -1;
+        this.vx += inputX * accel * dt;
+        if (Math.abs(this.vx) > this.moveSpeed) {
+          this.vx = Math.sign(this.vx) * this.moveSpeed;
+        }
+      } else {
+        const decel = (this.grounded ? this.friction : this.friction * 0.35) * dt;
+        if (Math.abs(this.vx) <= decel) {
+          this.vx = 0;
+        } else {
+          this.vx -= Math.sign(this.vx) * decel;
+        }
+      }
+
+      // Jump execution (supports coyote time + jump buffering)
+      if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
+        this.vy = this.jumpVelocity;
+        this.grounded = false;
+        this.standingPlatform = null;
+        this.coyoteTimer = 0;
+        this.jumpBufferTimer = 0;
+        this.scaleX = 0.84;
+        this.scaleY = 1.18;
+      }
+
+      const prevBottom = this.y + this.height;
+      const wasGrounded = this.grounded;
+
+      // Apply horizontal movement
+      this.x += this.vx * dt;
+
+      // Apply gravity & vertical movement
+      this.vy = Math.min(this.maxFallSpeed, this.vy + this.gravity * dt);
+      this.y += this.vy * dt;
+
+      // Reset grounded state before collision check
+      this.grounded = false;
+      this.standingPlatform = null;
+
+      const newBottom = this.y + this.height;
+      const left = this.x + 2;
+      const right = this.x + this.width - 2;
+
+      // One-way top-surface collision check against all floating platforms
+      for (let i = 0; i < platforms.length; i += 1) {
+        const p = platforms[i];
+        const platLeft = p.x - p.width * 0.5;
+        const platRight = p.x + p.width * 0.5;
+        const platTop = p.ny * viewportHeight + Math.sin(elapsed * p.bobSpeed + p.phase) * p.bobAmp;
+
+        const overlapsX = right > platLeft && left < platRight;
+        const crossingTop = this.vy >= 0 && prevBottom <= platTop + 14 && newBottom >= platTop;
+
+        if (overlapsX && crossingTop) {
+          this.y = platTop - this.height;
+          this.vy = 0;
+          this.grounded = true;
+          this.standingPlatform = p;
+          if (!wasGrounded) {
+            this.scaleX = 1.16;
+            this.scaleY = 0.86;
+          }
+          break;
+        }
+      }
+
+      // Walk animation & smooth squash/stretch recovery
+      if (this.grounded && Math.abs(this.vx) > 15) {
+        this.walkPhase += dt * (Math.abs(this.vx) * 0.055);
+      } else {
+        this.walkPhase = 0;
+      }
+
+      const recover = 1 - Math.exp(-dt * 14);
+      this.scaleX += (1 - this.scaleX) * recover;
+      this.scaleY += (1 - this.scaleY) * recover;
+
+      // Soft respawn if player falls below the cloud sea
+      if (this.y > viewportHeight + 180) {
+        this.respawn(platforms, viewportHeight, elapsed);
+      }
     }
   }
 
@@ -991,6 +1260,8 @@
       this.viewport = new CanvasViewport(canvas, container, { maxDpr: config.maxDpr });
       this.renderer = new Renderer(this.viewport, config.palette);
       this.world = new SkyWorld();
+      this.player = new Player();
+      this.player.respawn(this.world.platforms, this.viewport.height, 0);
 
       this.running = false;
       this.rafId = null;
@@ -1044,17 +1315,26 @@
 
       if (event.repeat) return;
 
-      if (key === " " || key === "p") {
+      if (key === "p") {
         event.preventDefault();
         this.togglePause();
       } else if (event.key === "F3") {
         event.preventDefault();
         this.state.showDebug = !this.state.showDebug;
+      } else if (key === " " || key === "w" || key === "arrowup") {
+        event.preventDefault();
+        if (!this.state.paused) {
+          this.player.queueJump();
+        }
       }
     }
 
     _handleKeyUp(event) {
-      this.keys.delete(event.key.toLowerCase());
+      const key = event.key.toLowerCase();
+      this.keys.delete(key);
+      if (key === " " || key === "w" || key === "arrowup") {
+        this.player.releaseJump();
+      }
     }
 
     _handlePointerMove(event) {
@@ -1118,19 +1398,18 @@
     update(dt) {
       this.state.elapsed += dt;
 
-      // Ambient parallax drift
-      let scrollVel = this.config.autoScrollSpeed;
+      let inputX = 0;
+      if (this.keys.has("arrowleft") || this.keys.has("a")) inputX -= 1;
+      if (this.keys.has("arrowright") || this.keys.has("d")) inputX += 1;
 
-      // Optional manual pan with Arrow keys or A/D
-      if (this.keys.has("arrowleft") || this.keys.has("a")) {
-        scrollVel = -this.config.manualScrollSpeed;
-      } else if (this.keys.has("arrowright") || this.keys.has("d")) {
-        scrollVel = this.config.manualScrollSpeed;
-      }
+      this.player.update(dt, inputX, this.world.platforms, this.viewport.height, this.state.elapsed);
 
-      this.state.cameraX += scrollVel * dt;
+      // Smoothly follow the player horizontally with the camera
+      const targetCameraX = this.player.x + this.player.width * 0.5;
+      const camLerp = 1 - Math.exp(-dt * 5.5);
+      this.state.cameraX += (targetCameraX - this.state.cameraX) * camLerp;
 
-      // Smooth pointer look-ahead parallax
+      // Subtle pointer look-ahead parallax
       const lerp = 1 - Math.exp(-dt * 4);
       this.state.pointerOffset += (this.state.pointerOffsetTarget - this.state.pointerOffset) * lerp;
     }
@@ -1165,6 +1444,7 @@
         0.92
       );
       renderer.drawPlatforms(world.platforms, state.elapsed, effectiveCameraX);
+      renderer.drawPlayer(this.player, effectiveCameraX, state.elapsed);
       renderer.drawMotes(world.motes, state.elapsed, effectiveCameraX);
       renderer.drawCloudLayer(
         world.nearWisps,
@@ -1181,7 +1461,7 @@
       }
 
       if (state.showDebug) {
-        renderer.drawDebugOverlay(this.metrics, state);
+        renderer.drawDebugOverlay(this.metrics, state, this.player);
       }
 
       renderer.endFrame();
