@@ -1671,6 +1671,84 @@
       ctx.restore();
     }
 
+    drawHudStatus(astrolabe, tether) {
+      const { ctx } = this;
+      const stage = astrolabe.getCurrentStage();
+      const secs = Math.max(0, Math.ceil(astrolabe.timeRemaining));
+      const mm = String(Math.floor(secs / 60)).padStart(2, "0");
+      const ss = String(secs % 60).padStart(2, "0");
+      const aligned = astrolabe.getAlignedCount();
+      const lenM = (tether.restLength / 28).toFixed(1);
+
+      const x = 16;
+      const y = 16;
+      const w = 236;
+      const h = 92;
+
+      const isUrgent = astrolabe.puzzleState === "PLAYING" && astrolabe.timeRemaining <= 15;
+      const timeColor = astrolabe.puzzleState === "WIN"
+        ? "#7be0ef"
+        : isUrgent || astrolabe.puzzleState === "LOSE"
+          ? "#ff6b57"
+          : "#f2c679";
+
+      const winchColor = tether.state === "TAUT"
+        ? "#f2c679"
+        : tether.state === "STRAIN" || tether.state === "SNAPPED"
+          ? "#ff6b57"
+          : "#7be0ef";
+
+      ctx.save();
+      ctx.fillStyle = "rgba(8, 12, 24, 0.78)";
+      ctx.strokeStyle = "rgba(242, 198, 121, 0.34)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textBaseline = "top";
+      ctx.textAlign = "left";
+
+      // Row 1: Objective
+      ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      ctx.fillStyle = "rgba(205, 218, 238, 0.7)";
+      ctx.fillText(`OBJECTIVE · STAGE ${astrolabe.stageIndex + 1}`, x + 12, y + 10);
+
+      ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      ctx.fillStyle = "#eef3fb";
+      ctx.fillText(stage.title, x + 12, y + 23);
+
+      // Row 2: Dawn Countdown
+      ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      ctx.fillStyle = timeColor;
+      ctx.fillText(`DAWN  ${mm}:${ss}`, x + 12, y + 44);
+
+      // Row 3: Alignment Progress
+      ctx.fillStyle = aligned === 3 ? "#7be0ef" : "#f2c679";
+      ctx.fillText(`ALIGN ${aligned}/3`, x + 12, y + 60);
+
+      for (let i = 0; i < 3; i += 1) {
+        const px = x + 92 + i * 16;
+        const py = y + 65;
+        const ok = astrolabe.isRingAligned(astrolabe.rings[i]);
+        ctx.fillStyle = ok ? "#7be0ef" : "rgba(242, 198, 121, 0.2)";
+        ctx.strokeStyle = ok ? "#7be0ef" : "rgba(242, 198, 121, 0.55)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(px, py, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Row 4: Winch Status
+      ctx.fillStyle = winchColor;
+      const winchText = tether.connected ? `WINCH ${tether.state} (${lenM}m)` : `WINCH ${tether.state}`;
+      ctx.fillText(winchText, x + 12, y + 76);
+
+      ctx.restore();
+    }
+
     drawTutorialPanel(tutorial) {
       if (!tutorial.visible) return;
       const { ctx, viewport } = this;
@@ -2752,6 +2830,7 @@
       );
       renderer.drawAstrolabeWinch(this.astrolabe, state.elapsed);
       renderer.drawTetherMeter(this.tether, this.astrolabe);
+      renderer.drawHudStatus(this.astrolabe, this.tether);
       renderer.drawTutorialPanel(this.tutorial);
 
       if (state.paused) {
