@@ -1394,6 +1394,34 @@
       ctx.lineTo(outerR * 1.12, 0);
       ctx.stroke();
 
+      // Multi-node selector strip above the astrolabe dial
+      const nodeCount = astrolabe.getActiveNodeCount();
+      if (nodeCount > 1) {
+        ctx.save();
+        ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        for (let n = 0; n < nodeCount; n += 1) {
+          const nx = (n - (nodeCount - 1) * 0.5) * 76;
+          const ny = -outerR - 28;
+          const active = astrolabe.activeNodeIndex === n;
+          const locked = astrolabe.isNodeAligned(n);
+          const label = `NODE ${n === 0 ? "A" : "B"} ${locked ? "✓" : "○"}`;
+
+          ctx.fillStyle = active ? "rgba(24, 42, 68, 0.9)" : "rgba(8, 12, 24, 0.72)";
+          ctx.strokeStyle = locked ? "#7be0ef" : active ? "#f2c679" : "rgba(242, 198, 121, 0.32)";
+          ctx.lineWidth = active ? 1.5 : 1;
+          ctx.beginPath();
+          ctx.roundRect(nx - 34, ny - 10, 68, 20, 4);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = locked ? "#7be0ef" : active ? "#fff5dd" : "rgba(205, 218, 238, 0.72)";
+          ctx.fillText(label, nx, ny);
+        }
+        ctx.restore();
+      }
+
       // Faint dashed bearing sightline for the selected ring's target star
       const selTarget = astrolabe.targetStars[astrolabe.selectedIndex];
       if (selTarget) {
@@ -2033,6 +2061,12 @@
         { name: "INNER", radius: 34, angle: 1.65, vel: 0, ticks: 16, majorStep: 4, speed: 1.75, maxSpeed: 3.0 },
       ];
 
+      this.activeNodeIndex = 0;
+      this.nodeStates = [
+        [0.28, -0.78, 1.65], // Node A saved angles
+        [1.15, -1.25, 0.85], // Node B saved angles
+      ];
+
       this.targetStars = [
         { name: "VEGA-III", nx: 0.22, ny: 0.22, bearing: 0.65 },
         { name: "POLARIS-A", nx: 0.44, ny: 0.14, bearing: -0.9 },
@@ -2173,6 +2207,53 @@
       return this.triangulation;
     }
 
+    getActiveNodeCount() {
+      return this.stageIndex === 0 ? 1 : 2;
+    }
+
+    _saveActiveNodeAngles() {
+      const slot = this.nodeStates[this.activeNodeIndex];
+      for (let i = 0; i < this.rings.length; i += 1) {
+        slot[i] = this.rings[i].angle;
+      }
+    }
+
+    _loadActiveNodeAngles() {
+      const slot = this.nodeStates[this.activeNodeIndex];
+      for (let i = 0; i < this.rings.length; i += 1) {
+        this.rings[i].angle = slot[i];
+        this.rings[i].vel = 0;
+      }
+    }
+
+    switchNode(index = null) {
+      const count = this.getActiveNodeCount();
+      if (count <= 1) return;
+      this._saveActiveNodeAngles();
+      this.activeNodeIndex = index !== null ? index % count : (this.activeNodeIndex + 1) % count;
+      this._loadActiveNodeAngles();
+    }
+
+    isNodeAligned(nodeIdx) {
+      if (nodeIdx === this.activeNodeIndex) {
+        return this.getAlignedCount() === this.rings.length;
+      }
+      const slot = this.nodeStates[nodeIdx];
+      for (let i = 0; i < this.rings.length; i += 1) {
+        const diff = this._normalizeAngle(slot[i] - this.targetStars[i].bearing);
+        if (Math.abs(diff) > this.alignTolerance) return false;
+      }
+      return true;
+    }
+
+    areAllNodesAligned() {
+      const count = this.getActiveNodeCount();
+      for (let n = 0; n < count; n += 1) {
+        if (!this.isNodeAligned(n)) return false;
+      }
+      return true;
+    }
+
     getCurrentStage() {
       if (this.stageIndex < this.stages.length) {
         return this.stages[this.stageIndex];
@@ -2310,7 +2391,7 @@
       }
 
       const wasAligned = this.allAligned;
-      this.allAligned = this.getAlignedCount() === this.rings.length;
+      this.allAligned = this.areAllNodesAligned();
 
       if (this.puzzleState === "PLAYING") {
         this.timeRemaining = Math.max(0, this.timeRemaining - dt);
@@ -2716,6 +2797,9 @@
         }
       } else if (key === "t") {
         this.tutorial.toggle();
+      } else if (key === "tab" || key === "n") {
+        event.preventDefault();
+        this.astrolabe.switchNode();
       }
     }
 
