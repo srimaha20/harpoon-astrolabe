@@ -1553,16 +1553,47 @@
 
       ctx.restore();
 
-      // Subtle top-center success banner when constellation is solved
-      if (astrolabe.allAligned) {
-        ctx.save();
-        ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
-        ctx.textAlign = "center";
-        ctx.textBaseline = "top";
-        ctx.fillStyle = "#b8f5ff";
-        ctx.fillText("CELESTIAL LOCK ACHIEVED — Press R for next constellation", viewport.centerX, 20);
-        ctx.restore();
+      // Subtle top-center dawn countdown & puzzle state bar
+      ctx.save();
+      const barW = 220;
+      const barH = 6;
+      const bx = viewport.centerX - barW * 0.5;
+      const by = 18;
+      const ratio = Math.max(0, Math.min(1, astrolabe.timeRemaining / astrolabe.dawnDuration));
+      const isUrgent = astrolabe.puzzleState === "PLAYING" && astrolabe.timeRemaining <= 15;
+      const barColor = astrolabe.puzzleState === "WIN"
+        ? "#7be0ef"
+        : astrolabe.puzzleState === "LOSE" || isUrgent
+          ? "#ff6b57"
+          : "#f2c679";
+
+      ctx.fillStyle = "rgba(8, 12, 24, 0.72)";
+      ctx.strokeStyle = "rgba(242, 198, 121, 0.25)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, barW, barH, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      if (ratio > 0) {
+        ctx.fillStyle = barColor;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, Math.max(3, barW * ratio), barH, 3);
+        ctx.fill();
       }
+
+      const secs = Math.max(0, Math.ceil(astrolabe.timeRemaining));
+      ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillStyle = barColor;
+      const headerText = astrolabe.puzzleState === "WIN"
+        ? `CONSTELLATION LOCKED (${secs}s LEFT) — Press R for Next`
+        : astrolabe.puzzleState === "LOSE"
+          ? "DAWN EXPIRED — Press R to Retry"
+          : `DAWN COUNTDOWN · ${secs}s`;
+      ctx.fillText(headerText, viewport.centerX, by + 11);
+      ctx.restore();
     }
 
     _drawStarMarker(x, y, size, color, glowing) {
@@ -1798,12 +1829,19 @@
       this.lockPulse = 0;
       this.solvedCount = 0;
 
+      // Dawn countdown & puzzle completion state
+      this.dawnDuration = 60;
+      this.timeRemaining = this.dawnDuration;
+      this.puzzleState = "PLAYING"; // PLAYING | WIN | LOSE
+
       this.selectedIndex = 0;
       this.hoveredIndex = -1;
       this.draggingIndex = -1;
       this.dragStartPointerAngle = 0;
       this.dragStartRingAngle = 0;
       this.allAligned = false;
+      this.timeRemaining = this.dawnDuration;
+      this.puzzleState = "PLAYING";
     }
 
     getScreenCenter(viewport) {
@@ -1925,6 +1963,8 @@
         this.rings[i].vel = 0;
       }
       this.allAligned = false;
+      this.timeRemaining = this.dawnDuration;
+      this.puzzleState = "PLAYING";
     }
 
     _hitTestRing(px, py, viewport) {
@@ -2015,10 +2055,18 @@
 
       const wasAligned = this.allAligned;
       this.allAligned = this.getAlignedCount() === this.rings.length;
-      if (this.allAligned && !wasAligned) {
-        this.lockPulse = 1;
-        this.solvedCount += 1;
+
+      if (this.puzzleState === "PLAYING") {
+        this.timeRemaining = Math.max(0, this.timeRemaining - dt);
+        if (this.allAligned && !wasAligned) {
+          this.lockPulse = 1;
+          this.solvedCount += 1;
+          this.puzzleState = "WIN";
+        } else if (this.timeRemaining <= 0) {
+          this.puzzleState = "LOSE";
+        }
       }
+
       if (this.lockPulse > 0) {
         this.lockPulse = Math.max(0, this.lockPulse - dt * 1.4);
       }
