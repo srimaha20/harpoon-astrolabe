@@ -231,15 +231,15 @@
         },
       ];
 
-      // Layer 6: Playable floating platforms & main Sky-Whale Cloud Dock (world space 1.0x)
+      // Layer 6: Playable floating platforms — calm, wide, stable starter sky-dock layout
       this.platforms = [
         {
-          x: -360,
-          ny: 0.68,
-          width: 210,
+          x: -340,
+          ny: 0.66,
+          width: 250,
           depth: 86,
-          bobAmp: 5,
-          bobSpeed: 0.7,
+          bobAmp: 2.5,
+          bobSpeed: 0.5,
           phase: 0.3,
           kind: "garden",
           hasLantern: true,
@@ -247,32 +247,32 @@
         {
           x: 0,
           ny: 0.62,
-          width: 390,
+          width: 440,
           depth: 138,
-          bobAmp: 4,
-          bobSpeed: 0.52,
+          bobAmp: 2,
+          bobSpeed: 0.4,
           phase: 1.5,
           kind: "dock", // Hero Sky-Whale Cloud Dock (spawn platform)
           hasLantern: true,
         },
         {
           x: 370,
-          ny: 0.58,
-          width: 210,
+          ny: 0.59,
+          width: 240,
           depth: 94,
-          bobAmp: 6,
-          bobSpeed: 0.65,
+          bobAmp: 2.5,
+          bobSpeed: 0.48,
           phase: 3.2,
           kind: "beacon",
           hasLantern: true,
         },
         {
           x: 680,
-          ny: 0.64,
-          width: 195,
+          ny: 0.62,
+          width: 230,
           depth: 78,
-          bobAmp: 7,
-          bobSpeed: 0.78,
+          bobAmp: 3,
+          bobSpeed: 0.52,
           phase: 4.8,
           kind: "garden",
           hasLantern: false,
@@ -280,10 +280,10 @@
         {
           x: 980,
           ny: 0.59,
-          width: 240,
+          width: 270,
           depth: 98,
-          bobAmp: 5,
-          bobSpeed: 0.6,
+          bobAmp: 2.5,
+          bobSpeed: 0.45,
           phase: 2.4,
           kind: "beacon",
           hasLantern: true,
@@ -629,6 +629,51 @@
 
     getPlatformTopY(platform, viewportHeight, elapsed) {
       return platform.ny * viewportHeight + Math.sin(elapsed * platform.bobSpeed + platform.phase) * platform.bobAmp;
+    }
+
+    drawStarterGuide(elapsed, cameraX, astrolabe, tether) {
+      const { ctx, viewport } = this;
+      const pulse = 0.8 + 0.2 * Math.sin(elapsed * 2.4);
+
+      const prompts = [
+        { x: 0, y: viewport.height * 0.62 - 178, text: "STEP 1 · A/D Move & Space Jump", done: Math.abs(cameraX) > 70 },
+        { x: 370, y: viewport.height * 0.58 - 128, text: "STEP 2 · Press F to Tether", done: tether.connected },
+        { x: -360, y: viewport.height * 0.68 - 96, text: "SAFE HARBOR · CALM DOCK", done: false },
+      ];
+
+      ctx.save();
+      ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      for (let i = 0; i < prompts.length; i += 1) {
+        const pr = prompts[i];
+        const sx = pr.x - cameraX + viewport.centerX;
+        if (sx < -140 || sx > viewport.width + 140) continue;
+
+        const w = ctx.measureText(pr.text).width + 18;
+        ctx.globalAlpha = pr.done ? 0.45 : 0.88 * pulse;
+        ctx.fillStyle = "rgba(8, 12, 24, 0.68)";
+        ctx.strokeStyle = pr.done ? "rgba(123, 224, 239, 0.55)" : "rgba(242, 198, 121, 0.42)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(sx - w * 0.5, pr.y - 11, w, 22, 5);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = pr.done ? "#7be0ef" : "#f2c679";
+        ctx.fillText(pr.text, sx, pr.y);
+      }
+
+      // Friendly step 3 cue right beside the astrolabe dial until first lock
+      if (!astrolabe.allAligned && astrolabe.solvedCount === 0) {
+        const c = astrolabe.getScreenCenter(viewport);
+        ctx.globalAlpha = 0.88 * pulse;
+        ctx.textAlign = "right";
+        ctx.fillStyle = "rgba(242, 198, 121, 0.9)";
+        ctx.fillText("STEP 3 · Align rings (1-3, Q/E or drag)", c.x - astrolabe.outerRadius - 18, c.y);
+      }
+      ctx.restore();
     }
 
     drawPlatforms(platforms, elapsed, cameraX) {
@@ -1811,10 +1856,11 @@
       this.outerRadius = 92;
       this.alignTolerance = 0.1; // Tight accuracy: ~5.7 deg
 
+      // Starter-friendly ring angles (close to targets so beginners can lock quickly)
       this.rings = [
-        { name: "OUTER", radius: 86, angle: 1.15, vel: 0, ticks: 36, majorStep: 3, speed: 1.15, maxSpeed: 2.2 },
-        { name: "MID", radius: 60, angle: -1.65, vel: 0, ticks: 24, majorStep: 4, speed: 1.45, maxSpeed: 2.6 },
-        { name: "INNER", radius: 34, angle: 2.35, vel: 0, ticks: 16, majorStep: 4, speed: 1.75, maxSpeed: 3.0 },
+        { name: "OUTER", radius: 86, angle: 0.28, vel: 0, ticks: 36, majorStep: 3, speed: 1.15, maxSpeed: 2.2 },
+        { name: "MID", radius: 60, angle: -0.78, vel: 0, ticks: 24, majorStep: 4, speed: 1.45, maxSpeed: 2.6 },
+        { name: "INNER", radius: 34, angle: 1.65, vel: 0, ticks: 16, majorStep: 4, speed: 1.75, maxSpeed: 3.0 },
       ];
 
       this.targetStars = [
@@ -1829,8 +1875,8 @@
       this.lockPulse = 0;
       this.solvedCount = 0;
 
-      // Dawn countdown & puzzle completion state
-      this.dawnDuration = 60;
+      // Calm starter dawn countdown & puzzle completion state
+      this.dawnDuration = 90;
       this.timeRemaining = this.dawnDuration;
       this.puzzleState = "PLAYING"; // PLAYING | WIN | LOSE
 
@@ -2515,6 +2561,7 @@
         0.92
       );
       renderer.drawPlatforms(world.platforms, state.elapsed, effectiveCameraX);
+      renderer.drawStarterGuide(state.elapsed, effectiveCameraX, this.astrolabe, this.tether);
       renderer.drawTether(this.tether, this.player, effectiveCameraX, state.elapsed, world.platforms);
       renderer.drawPlayer(this.player, effectiveCameraX, state.elapsed);
       renderer.drawMotes(world.motes, state.elapsed, effectiveCameraX);
