@@ -4,24 +4,44 @@
   const CONFIG = {
     maxDeltaTime: 0.05, // Clamp dt to 50ms to guard against tab switches / frame spikes
     maxDpr: 2, // Cap pixel ratio for crisp rendering without excessive GPU fill cost
-    gridSpacing: 64,
-    showDebugByDefault: true,
+    showDebugByDefault: false,
+    autoScrollSpeed: 18, // Gentle ambient parallax drift (px/sec)
+    manualScrollSpeed: 220, // Keyboard pan speed (px/sec)
     palette: {
-      bgCenter: "#0f192d",
-      bgEdge: "#060911",
-      gridMajor: "rgba(148, 179, 219, 0.09)",
-      gridMinor: "rgba(148, 179, 219, 0.04)",
-      axis: "rgba(229, 185, 111, 0.16)",
-      gold: "#e5b96f",
-      goldSoft: "rgba(229, 185, 111, 0.38)",
-      cyan: "#6fd4e5",
-      cyanSoft: "rgba(111, 212, 229, 0.25)",
-      text: "#e6edf7",
-      textMuted: "rgba(180, 198, 224, 0.78)",
-      panelBg: "rgba(7, 11, 20, 0.72)",
-      panelBorder: "rgba(229, 185, 111, 0.28)",
+      skyTop: "#060b1a",
+      skyUpper: "#112242",
+      skyMid: "#26365c",
+      skyWarm: "#5e4c63",
+      skyHorizon: "#c99268",
+      gold: "#f2c679",
+      goldSoft: "rgba(242, 198, 121, 0.38)",
+      lanternGlow: "rgba(255, 204, 118, 0.55)",
+      cyan: "#7be0ef",
+      cyanSoft: "rgba(123, 224, 239, 0.28)",
+      text: "#eef3fb",
+      textMuted: "rgba(205, 218, 238, 0.82)",
+      panelBg: "rgba(7, 11, 22, 0.72)",
+      panelBorder: "rgba(242, 198, 121, 0.3)",
     },
   };
+
+  /**
+   * Deterministic pseudo-random helper so the sky world looks consistent on every load.
+   */
+  function createRng(seed = 1337) {
+    let s = seed >>> 0;
+    return () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+  }
+
+  /**
+   * Positive modulo helper for seamless horizontal parallax wrapping.
+   */
+  function wrap(value, span) {
+    return ((value % span) + span) % span;
+  }
 
   /**
    * Manages responsive canvas dimensions, devicePixelRatio scaling, and viewport events.
@@ -102,7 +122,6 @@
       this.canvas.style.width = `${width}px`;
       this.canvas.style.height = `${height}px`;
 
-      // Scale drawing coordinates to CSS pixels while keeping crisp HiDPI backing resolution
       this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       for (const listener of this.listeners) {
@@ -122,8 +141,185 @@
   }
 
   /**
-   * Basic 2D rendering system with background, coordinate grid, primitive helpers,
-   * placeholder scene calibration visual, and debug overlay.
+   * Procedural data generator for the Sky-Whale Cloud Dock parallax world.
+   */
+  class SkyWorld {
+    constructor() {
+      const rng = createRng(4207);
+
+      // Layer 1: Distant stars (0.03x parallax)
+      this.stars = Array.from({ length: 160 }, () => {
+        const tintRoll = rng();
+        let color = "#f4f8ff";
+        if (tintRoll < 0.25) color = "#bfe4ff";
+        else if (tintRoll > 0.8) color = "#ffe3b0";
+
+        return {
+          nx: rng(), // Normalized [0..1] for seamless wrapping at any width
+          ny: rng() * 0.62,
+          radius: rng() < 0.08 ? 1.8 + rng() * 1.1 : 0.6 + rng() * 1.1,
+          phase: rng() * Math.PI * 2,
+          speed: 0.7 + rng() * 1.8,
+          isCross: rng() < 0.07,
+          color,
+        };
+      });
+
+      // Layer 2: Distant cloud banks (0.12x parallax)
+      this.farClouds = Array.from({ length: 14 }, (_, i) => ({
+        x: (i / 14) * 2200 + (rng() - 0.5) * 140,
+        ny: 0.44 + rng() * 0.34,
+        scale: 0.7 + rng() * 0.85,
+        speed: 4 + rng() * 8,
+        puffs: this._makeCloudPuffs(rng, 5 + Math.floor(rng() * 3), 58),
+      }));
+
+      // Layer 3: Mid-sky cloud sea (0.24x parallax)
+      this.midClouds = Array.from({ length: 12 }, (_, i) => ({
+        x: (i / 12) * 2400 + (rng() - 0.5) * 160,
+        ny: 0.62 + rng() * 0.3,
+        scale: 0.9 + rng() * 0.9,
+        speed: 8 + rng() * 14,
+        puffs: this._makeCloudPuffs(rng, 6 + Math.floor(rng() * 3), 72),
+      }));
+
+      // Layer 4: Distant floating spire silhouettes (0.16x parallax)
+      this.distantSpires = Array.from({ length: 7 }, (_, i) => ({
+        x: i * 340 + rng() * 140,
+        ny: 0.56 + rng() * 0.14,
+        width: 70 + rng() * 90,
+        height: 90 + rng() * 110,
+      }));
+
+      // Layer 5: Sky whales (0.28x - 0.42x parallax)
+      this.skyWhales = [
+        {
+          x: 240,
+          ny: 0.34,
+          scale: 0.62,
+          speed: 14,
+          parallax: 0.2,
+          bobAmp: 12,
+          bobSpeed: 0.55,
+          phase: 0.4,
+          direction: 1,
+          alpha: 0.62,
+        },
+        {
+          x: 1120,
+          ny: 0.26,
+          scale: 0.95,
+          speed: 19,
+          parallax: 0.32,
+          bobAmp: 16,
+          bobSpeed: 0.48,
+          phase: 2.1,
+          direction: 1,
+          alpha: 0.92,
+        },
+        {
+          x: 1760,
+          ny: 0.42,
+          scale: 0.48,
+          speed: 11,
+          parallax: 0.16,
+          bobAmp: 9,
+          bobSpeed: 0.65,
+          phase: 4.0,
+          direction: -1,
+          alpha: 0.48,
+        },
+      ];
+
+      // Layer 6: Floating platforms & main Sky-Whale Cloud Dock (0.48x - 0.72x parallax)
+      this.platforms = [
+        {
+          x: 180,
+          ny: 0.66,
+          width: 190,
+          depth: 86,
+          parallax: 0.46,
+          bobAmp: 7,
+          bobSpeed: 0.7,
+          phase: 0.3,
+          kind: "garden",
+          hasLantern: true,
+        },
+        {
+          x: 680,
+          ny: 0.58,
+          width: 390,
+          depth: 138,
+          parallax: 0.58,
+          bobAmp: 5,
+          bobSpeed: 0.52,
+          phase: 1.5,
+          kind: "dock", // Hero Sky-Whale Cloud Dock
+          hasLantern: true,
+        },
+        {
+          x: 1290,
+          ny: 0.68,
+          width: 220,
+          depth: 94,
+          parallax: 0.66,
+          bobAmp: 8,
+          bobSpeed: 0.65,
+          phase: 3.2,
+          kind: "beacon",
+          hasLantern: true,
+        },
+        {
+          x: 1720,
+          ny: 0.61,
+          width: 165,
+          depth: 74,
+          parallax: 0.52,
+          bobAmp: 9,
+          bobSpeed: 0.78,
+          phase: 4.8,
+          kind: "garden",
+          hasLantern: false,
+        },
+      ];
+
+      // Layer 7: Foreground cloud wisps (1.08x parallax)
+      this.nearWisps = Array.from({ length: 7 }, (_, i) => ({
+        x: (i / 7) * 2600 + rng() * 180,
+        ny: 0.8 + rng() * 0.22,
+        scale: 1.1 + rng() * 0.8,
+        speed: 24 + rng() * 20,
+        puffs: this._makeCloudPuffs(rng, 5, 86),
+      }));
+
+      // Floating golden dust motes / lantern embers
+      this.motes = Array.from({ length: 48 }, () => ({
+        nx: rng(),
+        ny: rng(),
+        radius: 1 + rng() * 2.1,
+        vx: (rng() - 0.35) * 14,
+        vy: -6 - rng() * 14,
+        phase: rng() * Math.PI * 2,
+      }));
+    }
+
+    _makeCloudPuffs(rng, count, baseRadius) {
+      const puffs = [];
+      for (let i = 0; i < count; i += 1) {
+        const t = count === 1 ? 0 : i / (count - 1) - 0.5;
+        const arch = 1 - Math.abs(t) * 1.15;
+        puffs.push({
+          ox: t * baseRadius * count * 0.52,
+          oy: (rng() - 0.65) * baseRadius * 0.28 - arch * baseRadius * 0.22,
+          r: baseRadius * (0.48 + arch * 0.42 + rng() * 0.16),
+        });
+      }
+      return puffs;
+    }
+  }
+
+  /**
+   * 2D layered renderer for the Sky-Whale Cloud Dock environment.
    */
   class Renderer {
     constructor(viewport, palette = CONFIG.palette) {
@@ -142,182 +338,594 @@
       this.ctx.restore();
     }
 
-    clear() {
+    drawAtmosphere(state, cameraX) {
       const { ctx, viewport, palette } = this;
-      const radius = Math.max(viewport.width, viewport.height) * 0.7;
-      const gradient = ctx.createRadialGradient(
-        viewport.centerX,
-        viewport.centerY,
-        radius * 0.05,
-        viewport.centerX,
-        viewport.centerY,
-        radius
-      );
-      gradient.addColorStop(0, palette.bgCenter);
-      gradient.addColorStop(1, palette.bgEdge);
+      const { width, height } = viewport;
 
-      ctx.fillStyle = gradient;
-      ctx.fillRect(0, 0, viewport.width, viewport.height);
-    }
+      // Multi-stop twilight sky gradient
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, height);
+      skyGrad.addColorStop(0, palette.skyTop);
+      skyGrad.addColorStop(0.28, palette.skyUpper);
+      skyGrad.addColorStop(0.58, palette.skyMid);
+      skyGrad.addColorStop(0.82, palette.skyWarm);
+      skyGrad.addColorStop(1, palette.skyHorizon);
+      ctx.fillStyle = skyGrad;
+      ctx.fillRect(0, 0, width, height);
 
-    drawGrid(spacing = CONFIG.gridSpacing) {
-      const { ctx, viewport, palette } = this;
-      const { width, height, centerX, centerY } = viewport;
+      // Soft celestial moon & astrolabe halo
+      const moonX = width * 0.72 - wrap(cameraX * 0.015, width * 0.4) * 0.15;
+      const moonY = height * 0.22;
+      const moonR = Math.max(26, Math.min(viewport.minDim * 0.075, 58));
 
-      ctx.save();
-      ctx.lineWidth = 1;
-
-      const offsetX = centerX % spacing;
-      const offsetY = centerY % spacing;
-
+      const halo = ctx.createRadialGradient(moonX, moonY, moonR * 0.3, moonX, moonY, moonR * 4.2);
+      halo.addColorStop(0, "rgba(255, 232, 184, 0.34)");
+      halo.addColorStop(0.35, "rgba(180, 198, 240, 0.12)");
+      halo.addColorStop(1, "rgba(180, 198, 240, 0)");
+      ctx.fillStyle = halo;
       ctx.beginPath();
-      for (let x = offsetX; x <= width; x += spacing) {
-        const px = Math.round(x) + 0.5;
-        ctx.moveTo(px, 0);
-        ctx.lineTo(px, height);
-      }
-      for (let y = offsetY; y <= height; y += spacing) {
-        const py = Math.round(y) + 0.5;
-        ctx.moveTo(0, py);
-        ctx.lineTo(width, py);
-      }
-      ctx.strokeStyle = palette.gridMinor;
-      ctx.stroke();
-
-      // Primary center crosshair axes
-      ctx.beginPath();
-      ctx.moveTo(Math.round(centerX) + 0.5, 0);
-      ctx.lineTo(Math.round(centerX) + 0.5, height);
-      ctx.moveTo(0, Math.round(centerY) + 0.5);
-      ctx.lineTo(width, Math.round(centerY) + 0.5);
-      ctx.strokeStyle = palette.axis;
-      ctx.stroke();
-
-      ctx.restore();
-    }
-
-    drawRing(x, y, radius, color, lineWidth = 1.5, dash = []) {
-      const { ctx } = this;
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(x, y, radius, 0, Math.PI * 2);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = lineWidth;
-      if (dash.length > 0) {
-        ctx.setLineDash(dash);
-      }
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    drawCircle(x, y, radius, color) {
-      const { ctx } = this;
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(x, y, radius, 0, Math.PI * 2);
-      ctx.fillStyle = color;
+      ctx.arc(moonX, moonY, moonR * 4.2, 0, Math.PI * 2);
       ctx.fill();
+
+      // Delicate astrolabe rings around the moon
+      ctx.save();
+      ctx.translate(moonX, moonY);
+      ctx.rotate(state.elapsed * 0.03);
+      ctx.strokeStyle = "rgba(242, 198, 121, 0.16)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(0, 0, moonR * 1.65, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([4, 9]);
+      ctx.beginPath();
+      ctx.arc(0, 0, moonR * 2.25, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Moon disc
+      const moonDisc = ctx.createRadialGradient(
+        moonX - moonR * 0.25,
+        moonY - moonR * 0.25,
+        moonR * 0.1,
+        moonX,
+        moonY,
+        moonR
+      );
+      moonDisc.addColorStop(0, "#fff5dd");
+      moonDisc.addColorStop(0.75, "#e8d2a7");
+      moonDisc.addColorStop(1, "#c7ab7e");
+      ctx.fillStyle = moonDisc;
+      ctx.beginPath();
+      ctx.arc(moonX, moonY, moonR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Warm horizon glow band
+      const horizonGlow = ctx.createLinearGradient(0, height * 0.6, 0, height);
+      horizonGlow.addColorStop(0, "rgba(229, 169, 115, 0)");
+      horizonGlow.addColorStop(0.7, "rgba(229, 169, 115, 0.18)");
+      horizonGlow.addColorStop(1, "rgba(246, 196, 134, 0.34)");
+      ctx.fillStyle = horizonGlow;
+      ctx.fillRect(0, height * 0.6, width, height * 0.4);
+    }
+
+    drawStars(stars, elapsed, cameraX) {
+      const { ctx, viewport } = this;
+      const { width, height } = viewport;
+
+      ctx.save();
+      for (let i = 0; i < stars.length; i += 1) {
+        const s = stars[i];
+        const x = wrap(s.nx * width - cameraX * 0.03, width);
+        const y = s.ny * height;
+        const twinkle = 0.45 + 0.55 * Math.sin(elapsed * s.speed + s.phase);
+
+        ctx.globalAlpha = twinkle;
+        ctx.fillStyle = s.color;
+        ctx.beginPath();
+        ctx.arc(x, y, s.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (s.isCross) {
+          ctx.globalAlpha = twinkle * 0.65;
+          const arm = s.radius * 3.4;
+          ctx.fillRect(x - arm, y - 0.5, arm * 2, 1);
+          ctx.fillRect(x - 0.5, y - arm, 1, arm * 2);
+        }
+      }
       ctx.restore();
     }
 
-    drawLine(x1, y1, x2, y2, color, lineWidth = 1) {
+    drawCloudLayer(clouds, elapsed, cameraX, parallax, fillTop, fillBottom, alpha = 1) {
+      const { ctx, viewport } = this;
+      const span = Math.max(viewport.width + 600, 2200);
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+
+      for (let i = 0; i < clouds.length; i += 1) {
+        const c = clouds[i];
+        const rawX = c.x + elapsed * c.speed - cameraX * parallax;
+        const x = wrap(rawX, span) - 300;
+        const y = c.ny * viewport.height;
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(c.scale, c.scale * 0.76);
+
+        // Soft warm sunlit upper rim
+        ctx.fillStyle = fillTop;
+        ctx.beginPath();
+        for (let j = 0; j < c.puffs.length; j += 1) {
+          const p = c.puffs[j];
+          ctx.moveTo(p.ox + p.r, p.oy - 5);
+          ctx.arc(p.ox, p.oy - 5, p.r, 0, Math.PI * 2);
+        }
+        ctx.fill();
+
+        // Cooler shadowed cloud body
+        ctx.fillStyle = fillBottom;
+        ctx.beginPath();
+        for (let j = 0; j < c.puffs.length; j += 1) {
+          const p = c.puffs[j];
+          ctx.moveTo(p.ox + p.r * 0.96, p.oy + 4);
+          ctx.arc(p.ox, p.oy + 4, p.r * 0.96, 0, Math.PI * 2);
+        }
+        ctx.fill();
+
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    drawDistantSpires(spires, cameraX) {
+      const { ctx, viewport } = this;
+      const span = Math.max(viewport.width + 500, 2380);
+
+      ctx.save();
+      for (let i = 0; i < spires.length; i += 1) {
+        const sp = spires[i];
+        const x = wrap(sp.x - cameraX * 0.16, span) - 250;
+        const y = sp.ny * viewport.height;
+        const hw = sp.width * 0.5;
+
+        const grad = ctx.createLinearGradient(x, y - 16, x, y + sp.height);
+        grad.addColorStop(0, "rgba(62, 66, 98, 0.72)");
+        grad.addColorStop(0.55, "rgba(38, 42, 72, 0.52)");
+        grad.addColorStop(1, "rgba(38, 42, 72, 0)");
+
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(x - hw, y);
+        ctx.lineTo(x + hw, y);
+        ctx.lineTo(x + hw * 0.55, y + sp.height * 0.45);
+        ctx.lineTo(x + hw * 0.15, y + sp.height);
+        ctx.lineTo(x - hw * 0.25, y + sp.height * 0.8);
+        ctx.lineTo(x - hw * 0.7, y + sp.height * 0.35);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    drawSkyWhales(whales, elapsed, cameraX) {
+      const { ctx, viewport } = this;
+      const span = Math.max(viewport.width + 700, 2400);
+
+      for (let i = 0; i < whales.length; i += 1) {
+        const w = whales[i];
+        const rawX = w.x + elapsed * w.speed * w.direction - cameraX * w.parallax;
+        const x = wrap(rawX, span) - 350;
+        const y = w.ny * viewport.height + Math.sin(elapsed * w.bobSpeed + w.phase) * w.bobAmp;
+        const tailSwing = Math.sin(elapsed * 2.1 + w.phase) * 14;
+        const finSwing = Math.sin(elapsed * 1.4 + w.phase) * 8;
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(w.scale * w.direction, w.scale);
+        ctx.globalAlpha = w.alpha;
+
+        // Soft bioluminescent aura beneath whale
+        const glow = ctx.createRadialGradient(0, 8, 12, 0, 8, 145);
+        glow.addColorStop(0, "rgba(123, 224, 239, 0.22)");
+        glow.addColorStop(1, "rgba(123, 224, 239, 0)");
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.ellipse(0, 8, 145, 58, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Tail fluke
+        ctx.fillStyle = "#1b2e4f";
+        ctx.beginPath();
+        ctx.moveTo(-105, -2);
+        ctx.quadraticCurveTo(-150, -30 + tailSwing, -168, -22 + tailSwing);
+        ctx.quadraticCurveTo(-144, 0 + tailSwing * 0.6, -168, 22 + tailSwing);
+        ctx.quadraticCurveTo(-145, 28 + tailSwing, -102, 8);
+        ctx.closePath();
+        ctx.fill();
+
+        // Whale body
+        const bodyGrad = ctx.createLinearGradient(0, -48, 0, 38);
+        bodyGrad.addColorStop(0, "#3d5882");
+        bodyGrad.addColorStop(0.5, "#1f3458");
+        bodyGrad.addColorStop(1, "#14223d");
+        ctx.fillStyle = bodyGrad;
+        ctx.beginPath();
+        ctx.moveTo(118, 2);
+        ctx.bezierCurveTo(106, -42, 22, -52, -48, -26);
+        ctx.bezierCurveTo(-88, -12, -108, -4, -120, 2);
+        ctx.bezierCurveTo(-100, 14, -76, 18, -32, 26);
+        ctx.bezierCurveTo(22, 36, 92, 34, 118, 2);
+        ctx.closePath();
+        ctx.fill();
+
+        // Warm rim highlight along the back
+        ctx.strokeStyle = "rgba(242, 206, 146, 0.45)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(112, -4);
+        ctx.bezierCurveTo(96, -39, 20, -49, -46, -24);
+        ctx.stroke();
+
+        // Belly pleats
+        ctx.strokeStyle = "rgba(170, 202, 232, 0.2)";
+        ctx.lineWidth = 1.4;
+        for (let p = 0; p < 3; p += 1) {
+          ctx.beginPath();
+          ctx.moveTo(82 - p * 8, 12 + p * 5);
+          ctx.quadraticCurveTo(26, 26 + p * 4, -22, 18 + p * 3);
+          ctx.stroke();
+        }
+
+        // Pectoral wing fin
+        ctx.fillStyle = "#172744";
+        ctx.beginPath();
+        ctx.moveTo(28, 16);
+        ctx.quadraticCurveTo(-8, 48 + finSwing, -44, 58 + finSwing);
+        ctx.quadraticCurveTo(-14, 24 + finSwing * 0.4, 8, 10);
+        ctx.closePath();
+        ctx.fill();
+
+        // Bioluminescent constellation markings
+        const dots = [
+          [78, -6],
+          [54, -12],
+          [28, -8],
+          [2, -10],
+          [-26, -6],
+          [-52, -2],
+        ];
+        ctx.fillStyle = "#7be0ef";
+        for (let d = 0; d < dots.length; d += 1) {
+          const [dx, dy] = dots[d];
+          const pulse = 0.55 + 0.45 * Math.sin(elapsed * 2.2 + w.phase + d * 0.8);
+          ctx.globalAlpha = w.alpha * pulse;
+          ctx.beginPath();
+          ctx.arc(dx, dy, d === 0 ? 3 : 2.1, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Faint trailing sky-lantern harness on the hero mid-ground whale
+        if (w.scale >= 0.8) {
+          ctx.globalAlpha = w.alpha * 0.85;
+          ctx.strokeStyle = "rgba(242, 198, 121, 0.45)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(46, 24);
+          ctx.quadraticCurveTo(32, 48, 22, 62);
+          ctx.stroke();
+          this._drawLantern(22, 64, 0.8, elapsed + w.phase);
+        }
+
+        ctx.restore();
+      }
+    }
+
+    drawPlatforms(platforms, elapsed, cameraX) {
+      const { ctx, viewport } = this;
+      const span = Math.max(viewport.width + 650, 2250);
+
+      for (let i = 0; i < platforms.length; i += 1) {
+        const p = platforms[i];
+        const x = wrap(p.x - cameraX * p.parallax, span) - 320;
+        const y = p.ny * viewport.height + Math.sin(elapsed * p.bobSpeed + p.phase) * p.bobAmp;
+
+        ctx.save();
+        ctx.translate(x, y);
+
+        this._drawFloatingRockBase(p.width, p.depth, elapsed, p.phase);
+
+        if (p.kind === "dock") {
+          this._drawCloudDockSuperstructure(p.width, elapsed, p.phase);
+        } else if (p.kind === "beacon") {
+          this._drawBeaconPlatform(p.width, elapsed, p.phase);
+        } else {
+          this._drawGardenPlatform(p.width, elapsed, p.phase, p.hasLantern);
+        }
+
+        ctx.restore();
+      }
+    }
+
+    _drawFloatingRockBase(width, depth, elapsed, phase) {
       const { ctx } = this;
-      ctx.save();
+      const hw = width * 0.5;
+
+      // Craggy tapered underside
+      const rockGrad = ctx.createLinearGradient(0, 0, 0, depth);
+      rockGrad.addColorStop(0, "#4a435a");
+      rockGrad.addColorStop(0.45, "#2d2c44");
+      rockGrad.addColorStop(1, "#181a2c");
+
+      ctx.fillStyle = rockGrad;
       ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = lineWidth;
-      ctx.stroke();
-      ctx.restore();
+      ctx.moveTo(-hw, 2);
+      ctx.lineTo(hw, 2);
+      ctx.lineTo(hw * 0.82, depth * 0.44);
+      ctx.lineTo(hw * 0.42, depth * 0.72);
+      ctx.lineTo(hw * 0.08, depth);
+      ctx.lineTo(-hw * 0.34, depth * 0.78);
+      ctx.lineTo(-hw * 0.76, depth * 0.48);
+      ctx.closePath();
+      ctx.fill();
+
+      // Lit rock facet edge
+      ctx.fillStyle = "rgba(242, 198, 121, 0.12)";
+      ctx.beginPath();
+      ctx.moveTo(-hw * 0.92, 4);
+      ctx.lineTo(-hw * 0.15, 4);
+      ctx.lineTo(-hw * 0.32, depth * 0.62);
+      ctx.lineTo(-hw * 0.74, depth * 0.44);
+      ctx.closePath();
+      ctx.fill();
+
+      // Hanging mooring chains / vines
+      const sway = Math.sin(elapsed * 1.1 + phase) * 5;
+      ctx.strokeStyle = "rgba(26, 36, 54, 0.85)";
+      ctx.lineWidth = 2;
+      const chainOffsets = [-hw * 0.52, hw * 0.48];
+      for (const ox of chainOffsets) {
+        ctx.beginPath();
+        ctx.moveTo(ox, depth * 0.46);
+        ctx.quadraticCurveTo(ox + sway * 0.6, depth * 0.9, ox + sway, depth * 1.25);
+        ctx.stroke();
+      }
     }
 
-    /**
-     * Minimal animated astrolabe calibration scene that validates
-     * delta time smoothness, responsive scaling, and pointer coordinates.
-     */
-    drawCalibrationAstrolabe(state) {
-      const { ctx, viewport, palette } = this;
-      const { centerX, centerY, minDim } = viewport;
-      const baseRadius = Math.max(70, Math.min(minDim * 0.28, 220));
-      const pulse = 1 + Math.sin(state.elapsed * 1.6) * 0.015;
+    _drawCloudDockSuperstructure(width, elapsed, phase) {
+      const { ctx } = this;
+      const hw = width * 0.5;
 
-      // Outer static & rotating reference rings
-      this.drawRing(centerX, centerY, baseRadius * 1.12, palette.gridMajor, 1);
-      this.drawRing(centerX, centerY, baseRadius, palette.goldSoft, 1.5);
-      this.drawRing(centerX, centerY, baseRadius * 0.68, palette.cyanSoft, 1, [6, 8]);
-      this.drawRing(centerX, centerY, baseRadius * 0.28 * pulse, palette.goldSoft, 1.25);
+      // Timber pier deck
+      ctx.fillStyle = "#5c3d32";
+      ctx.fillRect(-hw - 8, -10, width + 16, 14);
+      ctx.fillStyle = "#7a5241";
+      ctx.fillRect(-hw - 8, -10, width + 16, 4);
 
-      // Degree tick marks on outer ring
-      ctx.save();
-      ctx.translate(centerX, centerY);
-      ctx.rotate(state.outerAngle);
-      ctx.strokeStyle = palette.goldSoft;
-      ctx.beginPath();
-      const ticks = 36;
-      for (let i = 0; i < ticks; i += 1) {
-        const angle = (i / ticks) * Math.PI * 2;
-        const isMajor = i % 3 === 0;
-        const inner = baseRadius - (isMajor ? 10 : 5);
-        const outer = baseRadius + (isMajor ? 4 : 0);
-        ctx.moveTo(Math.cos(angle) * inner, Math.sin(angle) * inner);
-        ctx.lineTo(Math.cos(angle) * outer, Math.sin(angle) * outer);
+      // Wooden deck posts & brass railing
+      ctx.fillStyle = "#3f2a24";
+      for (let rx = -hw + 8; rx <= hw - 8; rx += 38) {
+        ctx.fillRect(rx - 2, -26, 4, 18);
       }
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = "rgba(242, 198, 121, 0.55)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-hw + 6, -24);
+      ctx.lineTo(hw - 6, -24);
       ctx.stroke();
 
-      // Orbiting beacon on outer ring
-      const orbX = Math.cos(-Math.PI * 0.5) * baseRadius;
-      const orbY = Math.sin(-Math.PI * 0.5) * baseRadius;
-      this.drawCircle(orbX, orbY, 4.5, palette.gold);
-      ctx.restore();
+      // Dockhouse cabin
+      ctx.fillStyle = "#2b2a3e";
+      ctx.fillRect(-hw * 0.55, -62, 112, 52);
+      // Warm arched cabin windows
+      ctx.fillStyle = "#f2c679";
+      ctx.fillRect(-hw * 0.55 + 16, -46, 20, 18);
+      ctx.fillRect(-hw * 0.55 + 52, -46, 20, 18);
+      // Roof
+      ctx.fillStyle = "#3e4e6e";
+      ctx.beginPath();
+      ctx.moveTo(-hw * 0.55 - 12, -60);
+      ctx.lineTo(-hw * 0.55 + 56, -86);
+      ctx.lineTo(-hw * 0.55 + 124, -60);
+      ctx.closePath();
+      ctx.fill();
 
-      // Counter-rotating inner pointer ring
+      // Tall astrolabe mooring mast & crane boom
+      const mastX = hw * 0.34;
+      ctx.strokeStyle = "#d9b06b";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(mastX, -10);
+      ctx.lineTo(mastX, -138);
+      ctx.stroke();
+
+      // Astrolabe ring atop mast
       ctx.save();
-      ctx.translate(centerX, centerY);
-      ctx.rotate(state.innerAngle);
-      this.drawLine(0, -baseRadius * 0.68, 0, -baseRadius * 0.42, palette.cyan, 1.5);
-      this.drawLine(0, baseRadius * 0.68, 0, baseRadius * 0.42, palette.cyanSoft, 1.5);
-      this.drawCircle(0, -baseRadius * 0.68, 3, palette.cyan);
+      ctx.translate(mastX, -138);
+      ctx.rotate(elapsed * 0.35 + phase);
+      ctx.strokeStyle = "#f2c679";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, 18, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-18, 0);
+      ctx.lineTo(18, 0);
+      ctx.moveTo(0, -18);
+      ctx.lineTo(0, 18);
+      ctx.stroke();
       ctx.restore();
 
-      // Pointer aim vector & reticle
-      if (state.pointer.active) {
-        const dx = state.pointer.x - centerX;
-        const dy = state.pointer.y - centerY;
-        const dist = Math.hypot(dx, dy);
-        if (dist > 8) {
-          this.drawLine(centerX, centerY, state.pointer.x, state.pointer.y, "rgba(111, 212, 229, 0.22)", 1);
-          this.drawRing(state.pointer.x, state.pointer.y, 10, palette.cyanSoft, 1);
-          this.drawCircle(state.pointer.x, state.pointer.y, 2, palette.cyan);
-        }
-      }
+      // Diagonal crane arm extending right toward the sky lane
+      ctx.strokeStyle = "#c99f5d";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(mastX, -98);
+      ctx.lineTo(mastX + 86, -126);
+      ctx.stroke();
 
-      // Center pivot node
-      this.drawCircle(centerX, centerY, 4, palette.gold);
-      this.drawRing(centerX, centerY, 9, palette.goldSoft, 1);
+      // Hanging glowing dock lantern from crane tip
+      const sway = Math.sin(elapsed * 1.4 + phase) * 4;
+      ctx.strokeStyle = "rgba(242, 198, 121, 0.5)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(mastX + 86, -126);
+      ctx.lineTo(mastX + 86 + sway, -96);
+      ctx.stroke();
+      this._drawLantern(mastX + 86 + sway, -94, 1.15, elapsed + phase);
+
+      // Billowing mooring pennant
+      const flutter = Math.sin(elapsed * 3.1 + phase) * 5;
+      ctx.fillStyle = "#c76c5b";
+      ctx.beginPath();
+      ctx.moveTo(mastX, -118);
+      ctx.quadraticCurveTo(mastX - 28, -112 + flutter, mastX - 54, -104 - flutter * 0.4);
+      ctx.lineTo(mastX - 42, -98 + flutter * 0.2);
+      ctx.lineTo(mastX, -104);
+      ctx.closePath();
+      ctx.fill();
+
+      // Side pier lanterns
+      this._drawLantern(-hw + 14, -30, 0.9, elapsed + phase + 1);
+      this._drawLantern(hw - 14, -30, 0.9, elapsed + phase + 2);
     }
 
-    drawEntities(entities) {
-      for (let i = 0; i < entities.length; i += 1) {
-        const entity = entities[i];
-        if (typeof entity.render === "function") {
-          entity.render(this, this.ctx, this.viewport);
-        }
+    _drawBeaconPlatform(width, elapsed, phase) {
+      const { ctx } = this;
+      const hw = width * 0.5;
+
+      // Mossy cap + timber rim
+      ctx.fillStyle = "#487074";
+      ctx.beginPath();
+      ctx.roundRect(-hw - 4, -8, width + 8, 14, 6);
+      ctx.fill();
+
+      // Beacon tower
+      ctx.fillStyle = "#31364f";
+      ctx.beginPath();
+      ctx.moveTo(-22, -8);
+      ctx.lineTo(-14, -74);
+      ctx.lineTo(14, -74);
+      ctx.lineTo(22, -8);
+      ctx.closePath();
+      ctx.fill();
+
+      // Glowing beacon crystal/lantern at top
+      const pulse = 0.85 + 0.15 * Math.sin(elapsed * 2.5 + phase);
+      const glow = ctx.createRadialGradient(0, -86, 4, 0, -86, 48 * pulse);
+      glow.addColorStop(0, "rgba(123, 224, 239, 0.85)");
+      glow.addColorStop(0.45, "rgba(123, 224, 239, 0.24)");
+      glow.addColorStop(1, "rgba(123, 224, 239, 0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, -86, 48 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#b8f5ff";
+      ctx.beginPath();
+      ctx.moveTo(0, -100);
+      ctx.lineTo(9, -86);
+      ctx.lineTo(0, -72);
+      ctx.lineTo(-9, -86);
+      ctx.closePath();
+      ctx.fill();
+
+      this._drawLantern(hw - 16, -18, 0.85, elapsed + phase);
+    }
+
+    _drawGardenPlatform(width, elapsed, phase, hasLantern) {
+      const { ctx } = this;
+      const hw = width * 0.5;
+
+      // Soft sea-glass grass cap
+      ctx.fillStyle = "#4d7d7c";
+      ctx.beginPath();
+      ctx.roundRect(-hw - 4, -8, width + 8, 15, 7);
+      ctx.fill();
+
+      ctx.fillStyle = "#76a89c";
+      ctx.beginPath();
+      ctx.roundRect(-hw, -8, width, 5, 4);
+      ctx.fill();
+
+      // Stylized wind-swept sky tree
+      const treeX = -hw * 0.28;
+      ctx.strokeStyle = "#402d2a";
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(treeX, -6);
+      ctx.quadraticCurveTo(treeX - 6, -34, treeX + 6, -54);
+      ctx.stroke();
+
+      const sway = Math.sin(elapsed * 1.2 + phase) * 3;
+      ctx.fillStyle = "#2d5b63";
+      ctx.beginPath();
+      ctx.arc(treeX + 4 + sway, -58, 24, 0, Math.PI * 2);
+      ctx.arc(treeX + 20 + sway, -48, 16, 0, Math.PI * 2);
+      ctx.arc(treeX - 14 + sway, -50, 15, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (hasLantern) {
+        const postX = hw * 0.42;
+        ctx.strokeStyle = "#5c3d32";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(postX, -6);
+        ctx.lineTo(postX, -38);
+        ctx.lineTo(postX + 12, -38);
+        ctx.stroke();
+        this._drawLantern(postX + 12, -32, 0.85, elapsed + phase);
       }
+    }
+
+    _drawLantern(x, y, scale, phase) {
+      const { ctx } = this;
+      const flicker = 0.88 + 0.12 * Math.sin(phase * 3.7);
+      const r = 24 * scale * flicker;
+
+      const glow = ctx.createRadialGradient(x, y, 2, x, y, r);
+      glow.addColorStop(0, "rgba(255, 224, 148, 0.92)");
+      glow.addColorStop(0.35, "rgba(242, 185, 96, 0.34)");
+      glow.addColorStop(1, "rgba(242, 185, 96, 0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#fff1c2";
+      ctx.beginPath();
+      ctx.arc(x, y, 3.2 * scale, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    drawMotes(motes, elapsed, cameraX) {
+      const { ctx, viewport } = this;
+      const { width, height } = viewport;
+
+      ctx.save();
+      for (let i = 0; i < motes.length; i += 1) {
+        const m = motes[i];
+        const x = wrap(m.nx * width + elapsed * m.vx - cameraX * 0.85, width);
+        const y = wrap(m.ny * height + elapsed * m.vy, height);
+        const alpha = 0.25 + 0.45 * Math.sin(elapsed * 1.8 + m.phase);
+
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = i % 3 === 0 ? "#9beeff" : "#ffe1a1";
+        ctx.beginPath();
+        ctx.arc(x, y, m.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     drawDebugOverlay(metrics, state) {
-      const { ctx, viewport, palette } = this;
+      const { ctx, palette } = this;
       const lines = [
-        `STATUS  : ${state.paused ? "PAUSED" : "RUNNING"}`,
-        `FPS     : ${metrics.fps.toFixed(1)}`,
-        `DT      : ${(metrics.dt * 1000).toFixed(2)} ms (raw ${(metrics.rawDt * 1000).toFixed(2)} ms)`,
-        `ELAPSED : ${state.elapsed.toFixed(2)} s`,
-        `VIEW    : ${viewport.width} x ${viewport.height} CSS px`,
-        `BACKING : ${viewport.pixelWidth} x ${viewport.pixelHeight} px (DPR ${viewport.dpr.toFixed(2)})`,
-        `POINTER : ${state.pointer.active ? `${Math.round(state.pointer.x)}, ${Math.round(state.pointer.y)}` : "—"}`,
-        `RESIZES : ${viewport.resizeCount}`,
+        `STATUS   : ${state.paused ? "PAUSED" : "RUNNING"}`,
+        `FPS      : ${metrics.fps.toFixed(1)}`,
+        `DT       : ${(metrics.dt * 1000).toFixed(2)} ms`,
+        `CAMERA X : ${state.cameraX.toFixed(1)} px`,
+        `VIEW     : ${this.viewport.width} x ${this.viewport.height} (DPR ${this.viewport.dpr.toFixed(2)})`,
+        `RESIZES  : ${this.viewport.resizeCount}`,
       ];
 
       const paddingX = 12;
@@ -347,12 +955,10 @@
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = palette.text;
       for (let i = 0; i < lines.length; i += 1) {
         ctx.fillStyle = i === 0 ? palette.gold : palette.textMuted;
         ctx.fillText(lines[i], x + paddingX, y + paddingY + i * lineHeight);
       }
-
       ctx.restore();
     }
 
@@ -377,50 +983,46 @@
 
   /**
    * Core game engine orchestrating the requestAnimationFrame loop,
-   * clamped delta time, input state, entity lifecycle, and rendering pipeline.
+   * clamped delta time, parallax camera steering, and layered rendering.
    */
   class GameEngine {
     constructor(canvas, container, config = CONFIG) {
       this.config = config;
       this.viewport = new CanvasViewport(canvas, container, { maxDpr: config.maxDpr });
       this.renderer = new Renderer(this.viewport, config.palette);
+      this.world = new SkyWorld();
 
-      this.entities = [];
       this.running = false;
       this.rafId = null;
       this.lastTimestamp = null;
+
+      this.keys = new Set();
 
       this.state = {
         paused: false,
         showDebug: config.showDebugByDefault,
         elapsed: 0,
-        outerAngle: 0,
-        innerAngle: 0,
-        pointer: { x: this.viewport.centerX, y: this.viewport.centerY, down: false, active: false },
+        cameraX: 0,
+        pointerOffsetTarget: 0,
+        pointerOffset: 0,
       };
 
       this.metrics = {
         dt: 0,
         rawDt: 0,
         fps: 60,
-        frameCount: 0,
         fpsAccumulator: 0,
         fpsFrames: 0,
       };
 
       this._boundTick = (timestamp) => this.tick(timestamp);
       this._boundKeyDown = (e) => this._handleKeyDown(e);
+      this._boundKeyUp = (e) => this._handleKeyUp(e);
       this._boundPointerMove = (e) => this._handlePointerMove(e);
-      this._boundPointerDown = (e) => this._handlePointerDown(e);
-      this._boundPointerUp = () => {
-        this.state.pointer.down = false;
-      };
       this._boundPointerLeave = () => {
-        this.state.pointer.active = false;
-        this.state.pointer.down = false;
+        this.state.pointerOffsetTarget = 0;
       };
       this._boundVisibilityChange = () => {
-        // Reset timestamp on tab return so the next frame starts with a clean dt
         this.lastTimestamp = null;
       };
 
@@ -430,52 +1032,34 @@
     _bindEvents() {
       const canvas = this.viewport.canvas;
       window.addEventListener("keydown", this._boundKeyDown);
+      window.addEventListener("keyup", this._boundKeyUp);
       document.addEventListener("visibilitychange", this._boundVisibilityChange);
       canvas.addEventListener("pointermove", this._boundPointerMove);
-      canvas.addEventListener("pointerdown", this._boundPointerDown);
-      window.addEventListener("pointerup", this._boundPointerUp);
       canvas.addEventListener("pointerleave", this._boundPointerLeave);
     }
 
     _handleKeyDown(event) {
+      const key = event.key.toLowerCase();
+      this.keys.add(key);
+
       if (event.repeat) return;
 
-      const key = event.key.toLowerCase();
       if (key === " " || key === "p") {
         event.preventDefault();
         this.togglePause();
-      } else if (key === "d" || event.key === "F3") {
+      } else if (event.key === "F3") {
         event.preventDefault();
         this.state.showDebug = !this.state.showDebug;
       }
     }
 
-    _updatePointerCoords(event) {
-      const rect = this.viewport.canvas.getBoundingClientRect();
-      this.state.pointer.x = event.clientX - rect.left;
-      this.state.pointer.y = event.clientY - rect.top;
-      this.state.pointer.active = true;
+    _handleKeyUp(event) {
+      this.keys.delete(event.key.toLowerCase());
     }
 
     _handlePointerMove(event) {
-      this._updatePointerCoords(event);
-    }
-
-    _handlePointerDown(event) {
-      this._updatePointerCoords(event);
-      this.state.pointer.down = true;
-    }
-
-    addEntity(entity) {
-      this.entities.push(entity);
-      return entity;
-    }
-
-    removeEntity(entity) {
-      const index = this.entities.indexOf(entity);
-      if (index !== -1) {
-        this.entities.splice(index, 1);
-      }
+      const normX = (event.clientX / Math.max(1, this.viewport.width)) - 0.5;
+      this.state.pointerOffsetTarget = normX * 140;
     }
 
     togglePause() {
@@ -512,7 +1096,6 @@
 
       this.metrics.rawDt = rawDt;
       this.metrics.dt = dt;
-      this.metrics.frameCount += 1;
 
       if (rawDt > 0) {
         this.metrics.fpsAccumulator += rawDt;
@@ -534,31 +1117,71 @@
 
     update(dt) {
       this.state.elapsed += dt;
-      this.state.outerAngle = (this.state.outerAngle + dt * 0.22) % (Math.PI * 2);
-      this.state.innerAngle = (this.state.innerAngle - dt * 0.55) % (Math.PI * 2);
 
-      for (let i = 0; i < this.entities.length; i += 1) {
-        const entity = this.entities[i];
-        if (typeof entity.update === "function") {
-          entity.update(dt, this.viewport, this.state);
-        }
+      // Ambient parallax drift
+      let scrollVel = this.config.autoScrollSpeed;
+
+      // Optional manual pan with Arrow keys or A/D
+      if (this.keys.has("arrowleft") || this.keys.has("a")) {
+        scrollVel = -this.config.manualScrollSpeed;
+      } else if (this.keys.has("arrowright") || this.keys.has("d")) {
+        scrollVel = this.config.manualScrollSpeed;
       }
+
+      this.state.cameraX += scrollVel * dt;
+
+      // Smooth pointer look-ahead parallax
+      const lerp = 1 - Math.exp(-dt * 4);
+      this.state.pointerOffset += (this.state.pointerOffsetTarget - this.state.pointerOffset) * lerp;
     }
 
     render() {
-      const { renderer } = this;
-      renderer.beginFrame();
-      renderer.clear();
-      renderer.drawGrid(this.config.gridSpacing);
-      renderer.drawCalibrationAstrolabe(this.state);
-      renderer.drawEntities(this.entities);
+      const { renderer, world, state } = this;
+      const effectiveCameraX = state.cameraX + state.pointerOffset;
 
-      if (this.state.paused) {
+      renderer.beginFrame();
+
+      // Back-to-front layered parallax stack
+      renderer.drawAtmosphere(state, effectiveCameraX);
+      renderer.drawStars(world.stars, state.elapsed, effectiveCameraX);
+      renderer.drawCloudLayer(
+        world.farClouds,
+        state.elapsed,
+        effectiveCameraX,
+        0.12,
+        "rgba(232, 196, 168, 0.32)",
+        "rgba(64, 72, 108, 0.38)",
+        0.85
+      );
+      renderer.drawDistantSpires(world.distantSpires, effectiveCameraX);
+      renderer.drawSkyWhales(world.skyWhales, state.elapsed, effectiveCameraX);
+      renderer.drawCloudLayer(
+        world.midClouds,
+        state.elapsed,
+        effectiveCameraX,
+        0.26,
+        "rgba(244, 206, 166, 0.42)",
+        "rgba(48, 56, 88, 0.56)",
+        0.92
+      );
+      renderer.drawPlatforms(world.platforms, state.elapsed, effectiveCameraX);
+      renderer.drawMotes(world.motes, state.elapsed, effectiveCameraX);
+      renderer.drawCloudLayer(
+        world.nearWisps,
+        state.elapsed,
+        effectiveCameraX,
+        1.08,
+        "rgba(255, 224, 192, 0.16)",
+        "rgba(32, 40, 68, 0.22)",
+        0.65
+      );
+
+      if (state.paused) {
         renderer.drawPausedBanner();
       }
 
-      if (this.state.showDebug) {
-        renderer.drawDebugOverlay(this.metrics, this.state);
+      if (state.showDebug) {
+        renderer.drawDebugOverlay(this.metrics, state);
       }
 
       renderer.endFrame();
@@ -568,10 +1191,9 @@
       this.stop();
       const canvas = this.viewport.canvas;
       window.removeEventListener("keydown", this._boundKeyDown);
+      window.removeEventListener("keyup", this._boundKeyUp);
       document.removeEventListener("visibilitychange", this._boundVisibilityChange);
       canvas.removeEventListener("pointermove", this._boundPointerMove);
-      canvas.removeEventListener("pointerdown", this._boundPointerDown);
-      window.removeEventListener("pointerup", this._boundPointerUp);
       canvas.removeEventListener("pointerleave", this._boundPointerLeave);
       this.viewport.destroy();
     }
