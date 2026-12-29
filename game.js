@@ -2484,6 +2484,7 @@
       this.timeRemaining = stage.duration;
       this.puzzleState = "PLAYING";
       this.allAligned = false;
+      this.activeNodeIndex = 0;
 
       if (this.stageIndex === 0) {
         // Stage 1: Only OUTER ring needs alignment
@@ -2512,6 +2513,14 @@
           this.rings[i].vel = 0;
         }
         this.selectedIndex = 0;
+      }
+
+      // Sync both node angle slots cleanly for the newly loaded stage
+      for (let i = 0; i < this.rings.length; i += 1) {
+        this.nodeStates[0][i] = this.rings[i].angle;
+        this.nodeStates[1][i] = i < stage.activeRings
+          ? this.targetStars[i].bearing + (i % 2 === 0 ? 0.65 : -0.65)
+          : this.targetStars[i].bearing;
       }
     }
 
@@ -3251,9 +3260,11 @@
       const nextPlatforms = this.astrolabe.stageIndex === 0
         ? this.world.starterPlatforms
         : this.world.advancedPlatforms;
+      this.tether.snapCooldown = 0;
+      this.tether.state = "IDLE";
+      this.tether.release();
       if (this.world.platforms !== nextPlatforms) {
         this.world.platforms = nextPlatforms;
-        this.tether.release();
         this.player.respawn(this.world.platforms, this.viewport.height, this.state.elapsed);
       }
     }
