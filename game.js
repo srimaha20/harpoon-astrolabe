@@ -1813,28 +1813,49 @@
         ctx.restore();
       }
 
-      // Lightweight brass/cyan puzzle tokens resting on exposed platforms
+      // Lightweight brass/cyan puzzle tokens & target sockets on exposed platforms
       for (let i = 0; i < wind.tokens.length; i += 1) {
         const tok = wind.tokens[i];
         const p = platforms[tok.platformIndex];
         if (!p) continue;
         const topY = this.getPlatformTopY(p, viewport.height, elapsed);
-        const sx = p.x + tok.offsetX - cameraX + viewport.centerX;
-        const sy = topY - 12 + Math.sin(elapsed * 3.2 + tok.phase) * 2;
+        const halfW = p.width * 0.5;
 
+        // Draw target socket ring on platform surface
+        const sockX = p.x + tok.socketX - cameraX + viewport.centerX;
+        const locked = !tok.falling && Math.abs(tok.offsetX - tok.socketX) <= 22;
         ctx.save();
+        ctx.strokeStyle = locked ? "#7be0ef" : "rgba(242, 198, 121, 0.55)";
+        ctx.lineWidth = locked ? 2 : 1.3;
+        ctx.beginPath();
+        ctx.ellipse(sockX, topY - 2, 12, 4, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Subtle guarded-rail marker on the left side of platform
+        const guardX = p.x - halfW + 10 - cameraX + viewport.centerX;
+        ctx.strokeStyle = "rgba(123, 224, 239, 0.45)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(guardX, topY - 2);
+        ctx.lineTo(guardX, topY - 18);
+        ctx.stroke();
+
+        // Token itself
+        const sx = p.x + tok.offsetX - cameraX + viewport.centerX;
+        const sy = topY - 12 + tok.dropY + Math.sin(elapsed * 3.2 + tok.phase) * 2;
         ctx.translate(sx, sy);
 
         const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 14);
-        glow.addColorStop(0, "rgba(123, 224, 239, 0.7)");
+        glow.addColorStop(0, locked ? "rgba(123, 224, 239, 0.9)" : "rgba(242, 198, 121, 0.65)");
         glow.addColorStop(1, "rgba(123, 224, 239, 0)");
         ctx.fillStyle = glow;
         ctx.beginPath();
         ctx.arc(0, 0, 14, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.fillStyle = "#f2c679";
-        ctx.strokeStyle = "#7be0ef";
+        ctx.globalAlpha = tok.falling ? Math.max(0.2, 1 - tok.dropY / 110) : 1;
+        ctx.fillStyle = locked ? "#b8f5ff" : "#f2c679";
+        ctx.strokeStyle = locked ? "#7be0ef" : "#d9785f";
         ctx.lineWidth = 1.4;
         ctx.beginPath();
         ctx.arc(0, 0, 6, 0, Math.PI * 2);
@@ -1844,21 +1865,26 @@
         ctx.restore();
       }
 
-      // Compact wind indicator badge beneath the HUD status card
+      // Compact wind & token positioning badge beneath the HUD status card
       const bx = 16;
       const by = 114;
       const arrow = wind.direction > 0 ? "→" : "←";
       const active = wind.intensity > 0.1;
+      const lockedCount = wind.getLockedTokenCount();
       const label = active
-        ? `WIND ${arrow} ${Math.round(wind.intensity * 100)}%`
-        : "WIND CALM";
+        ? `WIND ${arrow} ${Math.round(wind.intensity * 100)}% · TOK ${lockedCount}/3`
+        : `WIND CALM · TOK ${lockedCount}/3`;
 
       ctx.save();
       ctx.fillStyle = "rgba(8, 12, 24, 0.72)";
-      ctx.strokeStyle = active ? "rgba(123, 224, 239, 0.55)" : "rgba(242, 198, 121, 0.25)";
+      ctx.strokeStyle = lockedCount === 3
+        ? "rgba(123, 224, 239, 0.75)"
+        : active
+          ? "rgba(123, 224, 239, 0.5)"
+          : "rgba(242, 198, 121, 0.25)";
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.roundRect(bx, by, 132, 22, 5);
+      ctx.roundRect(bx, by, 178, 22, 5);
       ctx.fill();
       ctx.stroke();
 
@@ -2781,13 +2807,22 @@
       }));
 
       this.tokens = [
-        { platformIndex: 0, offsetX: -30, vx: 0, phase: 0.4 },
-        { platformIndex: 1, offsetX: 60, vx: 0, phase: 1.7 },
-        { platformIndex: 2, offsetX: -20, vx: 0, phase: 2.9 },
+        { platformIndex: 0, offsetX: -30, socketX: -48, vx: 0, dropY: 0, falling: false, recoverTimer: 0, phase: 0.4 },
+        { platformIndex: 1, offsetX: 60, socketX: 0, vx: 0, dropY: 0, falling: false, recoverTimer: 0, phase: 1.7 },
+        { platformIndex: 2, offsetX: -20, socketX: 24, vx: 0, dropY: 0, falling: false, recoverTimer: 0, phase: 2.9 },
       ];
     }
 
-    update(dt, platforms, viewportWidth, viewportHeight) {
+    getLockedTokenCount() {
+      let c = 0;
+      for (let i = 0; i < this.tokens.length; i += 1) {
+        const tok = this.tokens[i];
+        if (!tok.falling && Math.abs(tok.offsetX - tok.socketX) <= 22) c += 1;
+      }
+      return c;
+    }
+
+    update(dt, platforms, viewportWidth, viewportHeight, player = null) {
       this.timer -= dt;
       this.phaseElapsed += dt;
 
@@ -2827,16 +2862,41 @@
         const tok = this.tokens[i];
         const p = platforms[tok.platformIndex];
         if (!p) continue;
+
+        // Recovery state after slipping off an unguarded right edge
+        if (tok.falling) {
+          tok.dropY += 220 * dt;
+          tok.recoverTimer -= dt;
+          if (tok.recoverTimer <= 0) {
+            tok.falling = false;
+            tok.dropY = 0;
+            tok.offsetX = tok.socketX;
+            tok.vx = 0;
+          }
+          continue;
+        }
+
+        // Player nudge interaction
+        if (player) {
+          const px = player.x + player.width * 0.5;
+          const tokWorldX = p.x + tok.offsetX;
+          if (Math.abs(px - tokWorldX) < 20 && player.grounded) {
+            tok.vx += player.vx * 2.2 * dt;
+          }
+        }
+
         tok.vx += windAccel * dt;
         tok.vx *= Math.exp(-dt * 2.8); // Surface friction
         tok.offsetX += tok.vx * dt;
 
-        const maxOffset = Math.max(20, p.width * 0.5 - 16);
+        // Left edge is GUARDED (bounces safely); right edge is UNGUARDED (token slips & recovers)
+        const maxOffset = Math.max(20, p.width * 0.5 - 12);
         if (tok.offsetX < -maxOffset) {
           tok.offsetX = -maxOffset;
-          tok.vx = 0;
-        } else if (tok.offsetX > maxOffset) {
-          tok.offsetX = maxOffset;
+          tok.vx = Math.abs(tok.vx) * 0.35;
+        } else if (tok.offsetX > maxOffset + 8) {
+          tok.falling = true;
+          tok.recoverTimer = 1.4;
           tok.vx = 0;
         }
       }
@@ -3080,7 +3140,7 @@
       if (this.keys.has("z")) reelDir -= 1; // Shorten cable
       if (this.keys.has("x")) reelDir += 1; // Lengthen cable
       this.tether.update(dt, this.player, reelDir, this.world.platforms, this.viewport.height, this.state.elapsed);
-      this.wind.update(dt, this.world.platforms, this.viewport.width, this.viewport.height);
+      this.wind.update(dt, this.world.platforms, this.viewport.width, this.viewport.height, this.player);
       this.tutorial.update(this.player, this.tether, this.astrolabe);
 
       // Smoothly follow the player horizontally with the camera
