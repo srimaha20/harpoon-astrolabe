@@ -231,64 +231,29 @@
         },
       ];
 
-      // Layer 6: Playable floating platforms — calm, wide, stable starter sky-dock layout
-      this.platforms = [
-        {
-          x: -340,
-          ny: 0.66,
-          width: 250,
-          depth: 86,
-          bobAmp: 2.5,
-          bobSpeed: 0.5,
-          phase: 0.3,
-          kind: "garden",
-          hasLantern: true,
-        },
-        {
-          x: 0,
-          ny: 0.62,
-          width: 440,
-          depth: 138,
-          bobAmp: 2,
-          bobSpeed: 0.4,
-          phase: 1.5,
-          kind: "dock", // Hero Sky-Whale Cloud Dock (spawn platform)
-          hasLantern: true,
-        },
-        {
-          x: 370,
-          ny: 0.59,
-          width: 240,
-          depth: 94,
-          bobAmp: 2.5,
-          bobSpeed: 0.48,
-          phase: 3.2,
-          kind: "beacon",
-          hasLantern: true,
-        },
-        {
-          x: 680,
-          ny: 0.62,
-          width: 230,
-          depth: 78,
-          bobAmp: 3,
-          bobSpeed: 0.52,
-          phase: 4.8,
-          kind: "garden",
-          hasLantern: false,
-        },
-        {
-          x: 980,
-          ny: 0.59,
-          width: 270,
-          depth: 98,
-          bobAmp: 2.5,
-          bobSpeed: 0.45,
-          phase: 2.4,
-          kind: "beacon",
-          hasLantern: true,
-        },
+      // Level 1: Calm, wide, stable starter sky-dock layout
+      this.starterPlatforms = [
+        { x: -340, ny: 0.66, width: 250, depth: 86, bobAmp: 2.5, bobSpeed: 0.5, phase: 0.3, kind: "garden", hasLantern: true },
+        { x: 0, ny: 0.62, width: 440, depth: 138, bobAmp: 2, bobSpeed: 0.4, phase: 1.5, kind: "dock", hasLantern: true },
+        { x: 370, ny: 0.59, width: 240, depth: 94, bobAmp: 2.5, bobSpeed: 0.48, phase: 3.2, kind: "beacon", hasLantern: true },
+        { x: 680, ny: 0.62, width: 230, depth: 78, bobAmp: 3, bobSpeed: 0.52, phase: 4.8, kind: "garden", hasLantern: false },
+        { x: 980, ny: 0.59, width: 270, depth: 98, bobAmp: 2.5, bobSpeed: 0.45, phase: 2.4, kind: "beacon", hasLantern: true },
       ];
+
+      // Level 2+: Advanced Sky-Whale Cloud Dock with narrow ledges & separated astrolabe nodes
+      this.advancedPlatforms = [
+        { x: -460, ny: 0.56, width: 130, depth: 72, bobAmp: 8, bobSpeed: 0.85, phase: 0.2, kind: "beacon", hasLantern: true },
+        { x: -210, ny: 0.66, width: 110, depth: 62, bobAmp: 10, bobSpeed: 0.95, phase: 1.1, kind: "garden", hasLantern: false },
+        { x: 0, ny: 0.62, width: 320, depth: 132, bobAmp: 4, bobSpeed: 0.55, phase: 1.5, kind: "dock", hasLantern: true },
+        { x: 300, ny: 0.54, width: 105, depth: 64, bobAmp: 11, bobSpeed: 0.9, phase: 2.7, kind: "garden", hasLantern: true },
+        { x: 520, ny: 0.65, width: 120, depth: 68, bobAmp: 9, bobSpeed: 0.8, phase: 3.9, kind: "garden", hasLantern: false },
+        { x: 780, ny: 0.52, width: 150, depth: 88, bobAmp: 8, bobSpeed: 0.72, phase: 4.4, kind: "beacon", hasLantern: true },
+        { x: 1060, ny: 0.66, width: 105, depth: 60, bobAmp: 12, bobSpeed: 1.05, phase: 5.2, kind: "garden", hasLantern: true },
+        { x: 1320, ny: 0.56, width: 165, depth: 92, bobAmp: 7, bobSpeed: 0.68, phase: 0.8, kind: "beacon", hasLantern: true },
+        { x: 1580, ny: 0.49, width: 120, depth: 70, bobAmp: 10, bobSpeed: 0.88, phase: 2.1, kind: "garden", hasLantern: true },
+      ];
+
+      this.platforms = this.starterPlatforms;
 
       // Layer 7: Foreground cloud wisps (1.08x parallax)
       this.nearWisps = Array.from({ length: 7 }, (_, i) => ({
@@ -2703,6 +2668,17 @@
       canvas.addEventListener("pointerleave", this._boundPointerLeave);
     }
 
+    _syncStageEnvironment() {
+      const nextPlatforms = this.astrolabe.stageIndex === 0
+        ? this.world.starterPlatforms
+        : this.world.advancedPlatforms;
+      if (this.world.platforms !== nextPlatforms) {
+        this.world.platforms = nextPlatforms;
+        this.tether.release();
+        this.player.respawn(this.world.platforms, this.viewport.height, this.state.elapsed);
+      }
+    }
+
     _handleKeyDown(event) {
       const key = event.key.toLowerCase();
       this.keys.add(key);
@@ -2724,12 +2700,15 @@
         this.astrolabe.selectRing(Number(key) - 1);
       } else if (key === "r") {
         this.astrolabe.scramble();
+        this._syncStageEnvironment();
       } else if (key === "enter" && this.astrolabe.puzzleState !== "PLAYING") {
         event.preventDefault();
         this.astrolabe.scramble();
+        this._syncStageEnvironment();
       } else if (key === "backspace" && this.astrolabe.puzzleState === "WIN") {
         event.preventDefault();
         this.astrolabe.loadStage(this.astrolabe.stageIndex);
+        this._syncStageEnvironment();
       } else if (key === "f") {
         event.preventDefault();
         if (!this.state.paused) {
