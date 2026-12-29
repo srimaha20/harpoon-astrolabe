@@ -1920,6 +1920,95 @@
       ctx.restore();
     }
 
+    drawMainMenu(elapsed) {
+      const { ctx, viewport } = this;
+      const cx = viewport.centerX;
+      const cy = viewport.centerY - 10 + Math.sin(elapsed * 1.4) * 3;
+
+      ctx.save();
+      ctx.fillStyle = "rgba(6, 9, 17, 0.36)";
+      ctx.fillRect(0, 0, viewport.width, viewport.height);
+
+      const cardW = Math.min(400, viewport.width - 40);
+      const cardH = 196;
+      ctx.fillStyle = "rgba(10, 16, 30, 0.84)";
+      ctx.strokeStyle = "rgba(242, 198, 121, 0.55)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(cx - cardW * 0.5, cy - cardH * 0.5, cardW, cardH, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = '700 22px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      ctx.fillStyle = "#f2c679";
+      ctx.fillText("HARPOON ASTROLABE", cx, cy - 52);
+
+      ctx.font = '500 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      ctx.fillStyle = "rgba(205, 218, 238, 0.82)";
+      ctx.fillText("Sky-Whale Cloud Dock · Celestial Triangulation", cx, cy - 22);
+
+      ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      ctx.fillStyle = "#b8f5ff";
+      ctx.fillText("Press Enter  →  Start Game", cx, cy + 20);
+
+      ctx.fillStyle = "#f2c679";
+      ctx.fillText("Press L  →  Level Select", cx, cy + 48);
+
+      ctx.font = '500 10px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      ctx.fillStyle = "rgba(205, 218, 238, 0.6)";
+      ctx.fillText("A/D Move · Space Jump · F Tether · Q/E Rotate", cx, cy + 78);
+      ctx.restore();
+    }
+
+    drawLevelSelect(astrolabe) {
+      const { ctx, viewport } = this;
+      const cx = viewport.centerX;
+      const cy = viewport.centerY - 6;
+
+      ctx.save();
+      ctx.fillStyle = "rgba(6, 9, 17, 0.5)";
+      ctx.fillRect(0, 0, viewport.width, viewport.height);
+
+      const cardW = Math.min(440, viewport.width - 40);
+      const cardH = 224;
+      ctx.fillStyle = "rgba(10, 16, 30, 0.9)";
+      ctx.strokeStyle = "rgba(242, 198, 121, 0.5)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(cx - cardW * 0.5, cy - cardH * 0.5, cardW, cardH, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = '700 17px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      ctx.fillStyle = "#f2c679";
+      ctx.fillText("LEVEL SELECT", cx, cy - 78);
+
+      for (let i = 0; i < astrolabe.stages.length; i += 1) {
+        const s = astrolabe.stages[i];
+        const rowY = cy - 32 + i * 42;
+        ctx.fillStyle = "rgba(24, 38, 62, 0.8)";
+        ctx.strokeStyle = "rgba(123, 224, 239, 0.42)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(cx - cardW * 0.42, rowY - 15, cardW * 0.84, 30, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = '600 11.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+        ctx.fillStyle = "#eef3fb";
+        ctx.fillText(`[${i + 1}]  ${s.title}  ·  ${s.duration}s`, cx, rowY);
+      }
+
+      ctx.font = '500 10.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+      ctx.fillStyle = "rgba(205, 218, 238, 0.75)";
+      ctx.fillText("Press 1 / 2 / 3 to launch · Esc to return", cx, cy + 88);
+      ctx.restore();
+    }
+
     drawEndOverlay(astrolabe, elapsed) {
       if (astrolabe.puzzleState === "PLAYING") return;
       const { ctx, viewport } = this;
@@ -2956,6 +3045,7 @@
       this.keys = new Set();
 
       this.state = {
+        mode: "MENU", // MENU | LEVEL_SELECT | PLAYING | PAUSED | VICTORY | GAME_OVER
         paused: false,
         showDebug: config.showDebugByDefault,
         elapsed: 0,
@@ -3013,21 +3103,56 @@
       }
     }
 
+    _startLevel(index) {
+      this.astrolabe.loadStage(index);
+      this._syncStageEnvironment();
+      this.state.mode = "PLAYING";
+      this.state.paused = false;
+      this.lastTimestamp = null;
+    }
+
     _handleKeyDown(event) {
       const key = event.key.toLowerCase();
       this.keys.add(key);
 
       if (event.repeat) return;
 
-      if (key === "p") {
+      // Mode-specific global navigation
+      if (this.state.mode === "MENU") {
+        if (key === "enter" || key === " ") {
+          event.preventDefault();
+          this._startLevel(0);
+        } else if (key === "l") {
+          this.state.mode = "LEVEL_SELECT";
+        }
+        return;
+      }
+
+      if (this.state.mode === "LEVEL_SELECT") {
+        if (key === "escape" || key === "m") {
+          this.state.mode = "MENU";
+        } else if (key === "1" || key === "2" || key === "3") {
+          this._startLevel(Number(key) - 1);
+        }
+        return;
+      }
+
+      if (key === "m") {
+        this.state.mode = "MENU";
+        this.state.paused = false;
+        return;
+      }
+
+      if (key === "p" || key === "escape") {
         event.preventDefault();
         this.togglePause();
+        this.state.mode = this.state.paused ? "PAUSED" : "PLAYING";
       } else if (event.key === "F3") {
         event.preventDefault();
         this.state.showDebug = !this.state.showDebug;
       } else if (key === " " || key === "w" || key === "arrowup") {
         event.preventDefault();
-        if (!this.state.paused) {
+        if (!this.state.paused && this.state.mode === "PLAYING") {
           this.player.queueJump();
         }
       } else if (key === "1" || key === "2" || key === "3") {
@@ -3035,17 +3160,19 @@
       } else if (key === "r") {
         this.astrolabe.scramble();
         this._syncStageEnvironment();
+        this.state.mode = "PLAYING";
+        this.state.paused = false;
       } else if (key === "enter" && this.astrolabe.puzzleState !== "PLAYING") {
         event.preventDefault();
         this.astrolabe.scramble();
         this._syncStageEnvironment();
+        this.state.mode = "PLAYING";
       } else if (key === "backspace" && this.astrolabe.puzzleState === "WIN") {
         event.preventDefault();
-        this.astrolabe.loadStage(this.astrolabe.stageIndex);
-        this._syncStageEnvironment();
+        this._startLevel(this.astrolabe.stageIndex);
       } else if (key === "f") {
         event.preventDefault();
-        if (!this.state.paused) {
+        if (!this.state.paused && this.state.mode === "PLAYING") {
           this.tether.toggle(this.player, this.world.platforms, this.viewport.height, this.state.elapsed);
         }
       } else if (key === "t") {
@@ -3140,8 +3267,11 @@
         }
       }
 
-      if (!this.state.paused) {
+      if (!this.state.paused && this.state.mode === "PLAYING") {
         this.update(dt);
+      } else if (this.state.mode === "MENU" || this.state.mode === "LEVEL_SELECT") {
+        this.state.elapsed += dt;
+        this.state.cameraX += 14 * dt; // Gentle live backdrop drift on menus
       }
 
       this.render();
@@ -3170,6 +3300,8 @@
         this.tether.connected &&
         this.tether.state !== "SNAPPED";
       this.astrolabe.update(dt, rotateDir, fineControl, extraReady);
+      if (this.astrolabe.puzzleState === "WIN") this.state.mode = "VICTORY";
+      else if (this.astrolabe.puzzleState === "LOSE") this.state.mode = "GAME_OVER";
 
       let reelDir = 0;
       if (this.keys.has("z")) reelDir -= 1; // Shorten cable
@@ -3234,16 +3366,22 @@
         "rgba(32, 40, 68, 0.22)",
         0.65
       );
-      renderer.tether = this.tether;
-      renderer.wind = this.wind;
-      renderer.drawAstrolabeWinch(this.astrolabe, state.elapsed);
-      renderer.drawTetherMeter(this.tether, this.astrolabe);
-      renderer.drawHudStatus(this.astrolabe, this.tether);
-      renderer.drawTutorialPanel(this.tutorial);
-      renderer.drawEndOverlay(this.astrolabe, state.elapsed);
+      if (state.mode === "MENU") {
+        renderer.drawMainMenu(state.elapsed);
+      } else if (state.mode === "LEVEL_SELECT") {
+        renderer.drawLevelSelect(this.astrolabe);
+      } else {
+        renderer.tether = this.tether;
+        renderer.wind = this.wind;
+        renderer.drawAstrolabeWinch(this.astrolabe, state.elapsed);
+        renderer.drawTetherMeter(this.tether, this.astrolabe);
+        renderer.drawHudStatus(this.astrolabe, this.tether);
+        renderer.drawTutorialPanel(this.tutorial);
+        renderer.drawEndOverlay(this.astrolabe, state.elapsed);
 
-      if (state.paused) {
-        renderer.drawPausedBanner();
+        if (state.paused) {
+          renderer.drawPausedBanner();
+        }
       }
 
       if (state.showDebug) {
